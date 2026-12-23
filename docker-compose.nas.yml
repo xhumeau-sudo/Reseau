@@ -15,7 +15,7 @@ services:
     environment:
       CONFIG: /reglages/config.json
       TZ: Europe/Paris
-      # Deux codes différents, 24 lettres et chiffres au moins, entre les guillemets.
+      # Deux codes différents, lettres et chiffres, entre les guillemets : CARTE_CODE 24 au moins, CODE_ACCES 8 au moins.
       # CARTE_CODE : la carte lit allinone. CODE_ACCES : ouvrir la carte. Les mêmes sont à saisir dans allinone.
       CARTE_CODE: ""
       CODE_ACCES: ""

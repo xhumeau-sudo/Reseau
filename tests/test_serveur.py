@@ -2,14 +2,16 @@ import hmac
 import http.client
 import json
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 from serveur import maison
-from serveur.__main__ import fabrique
+from serveur.__main__ import ESSAIS, PAUSE, fabrique
 from serveur.reglages import Reglages
 from serveur.releve import Releve
 
@@ -293,14 +295,30 @@ class AccesTest(unittest.TestCase):
             self.assertEqual(self.demande(f"{url}/{i['src']}")[0], 200)
 
     def test_code_absent_ou_trop_court_carte_fermee(self):
-        for code in ("", "x" * 23):
+        for code in ("", "x" * 7):
             url = self.ouvrir(code)
             vide = hmac.new(code.encode(), b"carte-reseau", "sha256").hexdigest()
             for statut, corps, _ in (self.demande(url + "/api/etat"), self.demande(url + "/"), self.saisir(url, code),
                                      self.demande(url + "/api/etat", Authorization=f"Bearer {code}"), self.demande(url + "/api/etat", Cookie=f"carte_acces={vide}")):
                 self.assertEqual(statut, 503)
                 self.assertIn("Carte fermée", corps)
-        self.assertEqual(self.demande(self.ouvrir("x" * 24) + "/", Authorization="Bearer " + "x" * 24)[0], 200)
+        self.assertEqual(self.demande(self.ouvrir("x" * 8) + "/", Authorization="Bearer " + "x" * 8)[0], 200)
+
+    def test_trop_de_codes_faux_bloque_un_moment(self):
+        """Un code de 8 caractères ne doit pas pouvoir être deviné en les essayant tous."""
+        url = self.ouvrir(self.ACCES)
+        cookie = self.saisir(url, self.ACCES)[2]["Set-Cookie"].split(";")[0]
+        for _ in range(30):                                                 # une appli mal réglée répète le même code : pas de blocage
+            self.assertEqual(self.demande(url + "/api/etat", Authorization="Bearer ancien-code")[0], 401)
+        for i in range(ESSAIS - 1):
+            self.assertEqual(self.saisir(url, f"faux-{i}")[0], 401)
+        statut, corps, recu = self.saisir(url, self.ACCES)
+        self.assertEqual((statut, recu["Set-Cookie"]), (429, None))
+        self.assertIn("Trop d'essais", corps)
+        self.assertEqual(self.demande(url + "/api/etat", Authorization=f"Bearer {self.ACCES}")[0], 429)
+        self.assertEqual(self.demande(url + "/api/etat", Cookie=cookie)[0], 200)     # déjà reconnu : rien ne change
+        with patch("serveur.__main__.time.monotonic", return_value=time.monotonic() + PAUSE + 1):
+            self.assertEqual(self.saisir(url, self.ACCES)[0], 303)
 
     def test_sante_sans_code_ne_dit_rien_du_reseau(self):
         self.assertEqual(self.demande(self.ouvrir(self.ACCES) + "/sante")[:2], (200, '{"ok": true}'))

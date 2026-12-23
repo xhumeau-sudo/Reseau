@@ -2,6 +2,8 @@
 import hmac
 import json
 import logging
+import threading
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -9,7 +11,8 @@ from urllib.parse import parse_qs
 from .reglages import Reglages
 from .releve import Releve
 
-CODE_MIN = 24          # longueur minimale de CODE_ACCES ; plus court ou absent : la carte reste fermée
+CODE_MIN = 8           # longueur minimale de CODE_ACCES ; plus court ou absent : la carte reste fermée
+ESSAIS, PAUSE = 10, 300   # codes faux différents acceptés par adresse, puis attente en secondes
 WEB = Path(__file__).resolve().parent.parent / "web"
 ENTREE = (WEB / "entree.html").read_text(encoding="utf-8")
 COOKIE = "carte_acces"
@@ -26,30 +29,56 @@ def fabrique(releve, code: str):
     def egal(a: str, b: str) -> bool:
         return not ferme and hmac.compare_digest(a.encode("utf-8", "replace"), b.encode())
 
+    faux, verrou = {}, threading.Lock()     # adresse -> {code faux (empreinte): heure}
+
+    def essai(adresse: str, propose: str):
+        """True : bon code ; False : code faux ; None : trop de codes faux, il faut attendre (même avec le bon)."""
+        with verrou:
+            limite = time.monotonic() - PAUSE
+            for a in list(faux):
+                faux[a] = {e: h for e, h in faux[a].items() if h > limite}
+                if not faux[a]:
+                    del faux[a]
+            if len(faux.get(adresse, ())) >= ESSAIS:
+                return None
+            if egal(propose, code):
+                return True
+            if propose and not ferme:       # le même code faux répété (appli mal réglée) ne compte qu'une fois
+                faux.setdefault(adresse, {})[hmac.new(jeton.encode(), propose.encode("utf-8", "replace"), "sha256").digest()] = time.monotonic()
+            return False
+
     class Page(SimpleHTTPRequestHandler):
         extensions_map = {**SimpleHTTPRequestHandler.extensions_map, ".webmanifest": "application/manifest+json"}
 
         def __init__(self, *a, **k):
             super().__init__(*a, directory=str(WEB), **k)
 
+        bloque = False
+
+        def _essai(self, propose: str) -> bool:
+            r = essai(self.client_address[0], propose)
+            self.bloque = r is None
+            return bool(r)
+
         def _autorise(self) -> bool:
             """Un programme envoie le code (Authorization: Bearer) ; un navigateur, le cookie reçu après la saisie."""
             genre, _, val = self.headers.get("Authorization", "").partition(" ")
-            return genre.lower() == "bearer" and egal(val.strip(), code) or self._reconnu()
+            return self._reconnu() or genre.lower() == "bearer" and self._essai(val.strip())
 
         def _reconnu(self) -> bool:
             cookies = (c.strip().partition("=") for c in self.headers.get("Cookie", "").split(";"))
             return any(n == COOKIE and egal(v, jeton) for n, _, v in cookies)
 
         def _refuse(self, faux=False):
-            texte = (f"Carte fermée : CODE_ACCES est absent ou fait moins de {CODE_MIN} caractères dans le fichier .env." if ferme
+            texte = (f"Carte fermée : CODE_ACCES est absent ou fait moins de {CODE_MIN} caractères." if ferme
+                     else "Trop d'essais avec un code faux. Attends 5 minutes et recommence." if self.bloque
                      else "Code incorrect. Vérifie-le et recommence." if faux else "Code d'accès de la carte absent ou incorrect.")
             page = self.path.split("?")[0] in ("/", "/index.html", "/entrer")
             if page:
-                erreur = f'<p class="erreur" role="alert">{texte}</p>' if ferme or faux else ""
+                erreur = f'<p class="erreur" role="alert">{texte}</p>' if ferme or faux or self.bloque else ""
                 texte = ENTREE.replace("{{classe}}", "ferme" if ferme else "").replace("{{erreur}}", erreur)
-            self._envoie(503 if ferme else 401, texte, "text/html" if page else "text/plain",
-                         {} if ferme else {"WWW-Authenticate": 'Bearer realm="Reseau"'})
+            self._envoie(503 if ferme else 429 if self.bloque else 401, texte, "text/html" if page else "text/plain",
+                         {} if ferme else {"Retry-After": str(PAUSE)} if self.bloque else {"WWW-Authenticate": 'Bearer realm="Reseau"'})
 
         def _cookie(self) -> str:
             sur = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
@@ -81,7 +110,7 @@ def fabrique(releve, code: str):
                 self.close_connection = True
                 return self._envoie(404, "Adresse inconnue.", "text/plain")
             champs = parse_qs(self.rfile.read(taille).decode("utf-8", "replace"))
-            if not egal(champs.get("code", [""])[0].strip(), code):
+            if not self._essai(champs.get("code", [""])[0].strip()):
                 return self._refuse(faux=True)
             return self._envoie(303, "", "text/plain", {"Location": "./", "Set-Cookie": self._cookie()})
 
@@ -120,6 +149,6 @@ if __name__ == "__main__":
     r = Reglages()
     releve = Releve(r)
     if len(r.code_acces) < CODE_MIN:
-        logging.error("Carte fermée : CODE_ACCES doit faire au moins %s caractères (fichier .env)", CODE_MIN)
+        logging.error("Carte fermée : CODE_ACCES doit faire au moins %s caractères", CODE_MIN)
     logging.info("Carte du réseau : http://<adresse du NAS>:%s", r.port)
     ThreadingHTTPServer(("0.0.0.0", r.port), fabrique(releve, r.code_acces)).serve_forever()

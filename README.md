@@ -17,7 +17,7 @@ Facultatif : déposer son `config.json` (noms et icônes) dans `/volume1/docker/
 
 1. Dans allinone, Administration › Carte du réseau : choisir un code de 24 caractères au moins.
 2. Copier ce projet dans un dossier du NAS, par exemple `/volume1/docker/reseau`.
-3. Copier `.env.exemple` en `.env` et y mettre le même code (`CARTE_CODE`), puis un autre code de 24 caractères au
+3. Copier `.env.exemple` en `.env` et y mettre le même code (`CARTE_CODE`), puis un autre code de 8 caractères au
    moins pour ouvrir la carte (`CODE_ACCES`).
 4. Facultatif : copier `config/config.exemple.json` en `config/config.json` (noms et icônes à soi).
 5. Container Manager › Projet › Créer, choisir le dossier, Construire. La carte est sur `http://<NAS>:18120`.
@@ -38,12 +38,13 @@ D'allinone seulement, par `GET /api/network/map` (format 1). `serveur/maison.py`
 
 ## Code d'accès de la carte
 
-`CODE_ACCES` (24 caractères au moins) est obligatoire : absent ou trop court, la carte reste fermée et le dit.
+`CODE_ACCES` (8 caractères au moins) est obligatoire : absent ou trop court, la carte reste fermée et le dit.
 
 - Téléphone ou ordinateur : un écran demande le code une fois, puis l'appareil est reconnu par un cookie qui ne contient pas le code.
 - Autre programme : en-tête `Authorization: Bearer <code>`, par exemple sur `/api/etat`.
 - Sans le bon code : réponse 401, ni page ni données. Répondent sans code : `/sante` (« ok »), l'écran de saisie, le nom et
   l'icône de l'appli.
+- Dix codes faux différents depuis la même adresse : réponse 429 pendant 5 minutes.
 - Changer le code déconnecte tous les appareils : modifier `.env`, puis recréer le conteneur (Container Manager › Projet › Arrêter, puis Construire).
 
 `CARTE_CODE` est l'autre sens : le code que la carte donne à allinone pour lire les données.
