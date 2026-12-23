@@ -1,11 +1,15 @@
+import base64
 import json
 import threading
 import unittest
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from serveur import maison
+from serveur.__main__ import fabrique
 from serveur.reglages import Reglages
 from serveur.releve import Releve
 
@@ -189,6 +193,70 @@ class ReleveTest(unittest.TestCase):
             e = Releve(reglages(), lire).etat()
         self.assertFalse(e["pret"])
         self.assertIn("inattendue", e["erreurs"][0])
+
+
+class AccesTest(unittest.TestCase):
+    ACCES = "code-invente-pour-les-tests-1"
+
+    def ouvrir(self, code):
+        """Vraie carte, branchée sur une fausse allinone qui exige CARTE_CODE."""
+        r = reglages()
+        r.code_carte = CODE
+        FausseMaison.reponse = (200, carte())
+        for i, page in enumerate((FausseMaison, None)):
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), page or fabrique(Releve(r), code))
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            self.addCleanup(srv.server_close)
+            self.addCleanup(srv.shutdown)
+            if not i:
+                r.maison_url = f"http://127.0.0.1:{srv.server_port}"
+        return f"http://127.0.0.1:{srv.server_port}"
+
+    def demande(self, url, autorisation=None, methode="GET"):
+        q = urllib.request.Request(url, headers={"Authorization": autorisation} if autorisation else {}, method=methode)
+        try:
+            with urllib.request.urlopen(q, timeout=5) as rep:
+                return rep.status, rep.read()
+        except urllib.error.HTTPError as exc:
+            with exc:
+                return exc.code, exc.read()
+
+    @staticmethod
+    def basic(code):
+        return "Basic " + base64.b64encode(f"x:{code}".encode()).decode()
+
+    def test_sans_le_bon_code_tout_est_refuse(self):
+        url = self.ouvrir(self.ACCES)
+        faux = (None, "Bearer", "Bearer ", "Bearer faux", f"Bearer {self.ACCES[:-1]}", f"Bearer {CODE}", self.basic("faux"), self.basic(""),
+                "Basic pas-du-base64", self.ACCES)
+        for chemin in ("/", "/carte.js", "/api/etat", "/api/etat?exemple", f"/api/etat?code={self.ACCES}"):
+            for autorisation in faux:
+                with self.subTest(chemin=chemin, autorisation=autorisation):
+                    statut, corps = self.demande(url + chemin, autorisation)
+                    self.assertEqual((statut, corps.decode()), (401, "Code d'accès de la carte absent ou incorrect."))
+        self.assertEqual(self.demande(url + "/", methode="HEAD"), (401, b""))
+
+    def test_avec_le_code_la_carte_repond(self):
+        url = self.ouvrir(self.ACCES)
+        for autorisation in (f"Bearer {self.ACCES}", self.basic(self.ACCES)):
+            statut, corps = self.demande(url + "/api/etat", autorisation)
+            etat = json.loads(corps)
+            self.assertEqual((statut, etat["pret"], etat["erreurs"], len(etat["appareils"])), (200, True, [], 7))
+            self.assertNotIn(self.ACCES, corps.decode())
+            self.assertNotIn(CODE, corps.decode())
+            self.assertEqual(self.demande(url + "/", autorisation)[0], 200)
+
+    def test_code_absent_ou_trop_court_carte_fermee(self):
+        for code in ("", "x" * 23):
+            url = self.ouvrir(code)
+            for autorisation in (None, f"Bearer {code}", self.basic(code)):
+                statut, corps = self.demande(url + "/api/etat", autorisation)
+                self.assertEqual(statut, 503)
+                self.assertIn("Carte fermée", corps.decode())
+        self.assertEqual(self.demande(self.ouvrir("x" * 24) + "/", "Bearer " + "x" * 24)[0], 200)
+
+    def test_sante_sans_code_ne_dit_rien_du_reseau(self):
+        self.assertEqual(self.demande(self.ouvrir(self.ACCES) + "/sante"), (200, b'{"ok": true}'))
 
 
 class ReglagesTest(unittest.TestCase):

@@ -15,7 +15,7 @@ class Reglages:
     def __init__(self, env=None, fichier: Path | None = None):
         e = os.environ if env is None else env
         self.port = int(e.get("PORT") or 18120)
-        self.code_acces = e.get("CODE_ACCES", "")
+        self.code_acces = e.get("CODE_ACCES", "").strip()
         self.maison_url = e.get("MAISON_URL") or "http://127.0.0.1:8080"
         self.code_carte = e.get("CARTE_CODE", "").strip()
         self.intervalle = min(30.0, max(1.0, float(e.get("INTERVALLE") or 2)))
