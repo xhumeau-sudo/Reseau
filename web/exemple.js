@@ -27,13 +27,14 @@ const exemple = (() => {
     return { pret: true, heure: t, debits_a: t, intervalle: 2, titre: "Réseau en direct", erreurs: [],
       internet: { enligne: true, latence: 9, modele: "Livebox", down: somme("down", seul), up: somme("up", seul), mesure: t },
       wifi: { down: somme("down", wifi), up: somme("up", wifi), mesure: t },
-      memoire: true, jour: total, places: {}, nouveaux: exemple.connu ? {} : { "Téléphone d'un ami": debut },
+      memoire: true, jour: total, places: f.places, nouveaux: exemple.connu ? {} : { "Téléphone d'un ami": debut },
       nas: { id: "nas", histoire: "nas", nom: "NAS", ip: "192.0.2.10", parent: "Switch", suppose: true, down: va("nd", 3e5), up: va("nu", 1.1e6), mesure: t,
         infos: [["Processeur", Math.round(va("cpu", 14)) + " %"], ["Mémoire", "46 %"], ["Température", "36 °C"]],
         disques: [1, 2].map((i) => ({ id: "d" + i, nom: "Disque " + i, lecture: va("l" + i, 4e6), ecriture: va("e" + i, 1.5e6), infos: [["État", "bon"]] })),
         services: SERVICES.map(([nom, icone, ok = true], i) => ({ nom, icone, ok, port: 8000 + i, conteneurs: [] })) },
       appareils };
   };
+  f.places = {};
   f.historique = (id) => {                                          // une journée inventée, avec une absence et un trou
     const t = Date.now() / 1000, [d, u] = total[id]?.map((x) => x / 30000) || [2e6, 4e5], points = [];
     for (let i = 287; i >= 0; i--) {

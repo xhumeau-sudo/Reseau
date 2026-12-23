@@ -38,6 +38,16 @@ D'allinone seulement, par `GET /api/network/map` (format 1). `serveur/maison.py`
   (`appli-updater`…) sont dans la fiche du principal.
 - Personne ne regarde la carte : allinone n'est interrogé que toutes les 5 minutes, pour l'historique.
 
+## Déplacer les éléments, filtrer
+
+« Déplacer » : glisser un élément le pose dans une autre case ; ailleurs, la carte défile. Les places sont gardées par le serveur
+(`/api/place/…`), les mêmes sur tous les écrans. « Tout ranger » remet la disposition automatique.
+
+Le filtre montre tout, les absents aussi, le Wi-Fi, le câble ou le NAS, sans rien déplacer.
+
+Un lien va du gris au turquoise selon son débit. Il devient rouge à 80 % de ce qu'il peut porter, seulement quand allinone donne
+cette limite : aujourd'hui, les prises de la box.
+
 ## Historique
 
 Toutes les 5 minutes, la carte note ce qui a circulé et qui est là (`serveur/histoire.py`, un petit fichier SQLite dans le
@@ -72,7 +82,7 @@ Son serveur va chercher chaque fichier sur `http://127.0.0.1:18120/…` avec `Au
 voit jamais le code, et la carte n'a pas besoin d'être ouverte ailleurs que sur le NAS.
 
 - L'adresse du cadre finit par `/` (avant le `?`) : toutes les adresses de la page sont relatives.
-- `GET` suffit, aussi pour les choix faits sur la carte (`/api/connu/…`). `/api/etat` est demandé toutes les 2 secondes tant que la carte est visible.
+- `GET` suffit, aussi pour les choix faits sur la carte (`/api/connu/…`, `/api/place/…`). `/api/etat` est demandé toutes les 2 secondes tant que la carte est visible.
 - `?integre` enlève le titre, que l'appli affiche déjà.
 
 ## Sur le téléphone (Android)

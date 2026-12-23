@@ -59,3 +59,5 @@ const TEINTES = {
   tele: "#9fc0f5", enceinte: "#e3a8f0", aspirateur: "#86e0cf", camera: "#8fdcc0", compteur: "#ffe27a", imprimante: "#c9d6ea",
   maison: "#f7c69a", ampoule: "#ffe27a", prise: "#a6e38a", console: "#a99bff", voiture: "#9fc0f5", thermostat: "#f7c69a",
 };
+// Service sans dessin à lui : une de ces couleurs, toujours la même pour le même nom
+const TEINTES_SERVICES = ["#8fdcc0", "#c3b5ff", "#ffd58a", "#ff9fc4", "#9fc0f5", "#b8e08a", "#f7b59a"];

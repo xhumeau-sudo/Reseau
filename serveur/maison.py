@@ -98,6 +98,11 @@ def identifiant(texte: str) -> str:
     return texte if texte == "livebox" else hashlib.sha256(texte.encode()).hexdigest()[:10]
 
 
+def _capacite(a: dict, vitesses: dict) -> int | None:
+    """Mb/s que le câble peut porter : connu seulement pour ce qui est branché sur la box."""
+    return vitesses.get(a["lien"].get("port")) if a["lien"].get("type") == "cable" and a.get("parent") == "livebox" else None
+
+
 def _infos(a: dict, vitesses: dict) -> list:
     out = [["Pièce", a["piece"]]] if a.get("piece") else []
     for cle, (nom, ecrire) in MESURES.items():
@@ -109,7 +114,7 @@ def _infos(a: dict, vitesses: dict) -> list:
     signal = _v(a["lien"].get("signal_dbm"))
     if signal is not None:
         out.append(["Signal Wi-Fi", f"{next(mot for seuil, mot in SIGNAL if signal >= seuil)} ({signal} dBm)"])
-    vitesse = vitesses.get(a["lien"].get("port")) if a["lien"].get("type") == "cable" else None
+    vitesse = _capacite(a, vitesses)
     if vitesse:
         out.append(["Vitesse de la prise", f"{_fr(vitesse / 1000)} Gb/s" if vitesse >= 1000 else f"{vitesse} Mb/s"])
     return out
@@ -173,7 +178,7 @@ def _appareil(a: dict, noms: dict, ports: dict, vitesses: dict) -> dict:
             "bande": {"wifi_2_4": "2,4 GHz", "wifi_5": "5 GHz", "wifi_6": "6 GHz"}.get(a["lien"].get("type"), ""),
             "actif": bool(_v(a.get("connecte"))), "vu": a.get("derniere_connexion") or "",
             "parent": identifiant(a["parent"]) if a.get("parent") else "livebox", "suppose": a.get("parent_statut") != "confirme",
-            "deduit": suppose, "infos": _infos(a, vitesses), "valeur": _valeur(a), "allume": _v(a["mesures"].get("allumee")), "releve_lent": a["debit"].get("source") == "releves_livebox",
+            "deduit": suppose, "infos": _infos(a, vitesses), "valeur": _valeur(a), "allume": _v(a["mesures"].get("allumee")), "capacite": _capacite(a, vitesses), "releve_lent": a["debit"].get("source") == "releves_livebox",
             **(ports.get(a["lien"].get("port"), _debit({})) if suppose else _debit(a["debit"])),
             "masquer": bool(perso.get("masquer"))}
 
@@ -250,7 +255,7 @@ def _nas(n: dict, moi: dict | None, reglages) -> dict | None:
                 + [["Température", f"{t} °C"] for t in [_v(d["temperature_c"])] if t is not None]}
                for d in sorted(n["disques"], key=lambda d: d["nom"] or "")]
     return {"id": (moi or {}).get("id", "nas"), "nom": reglages.nas_nom or (moi or {}).get("nom") or n.get("modele") or "NAS",
-            "ip": (moi or {}).get("ip", ""), "parent": (moi or {}).get("parent", "livebox"), "suppose": (moi or {}).get("suppose", True),
+            "ip": (moi or {}).get("ip", ""), "parent": (moi or {}).get("parent", "livebox"), "suppose": (moi or {}).get("suppose", True), "capacite": (moi or {}).get("capacite"),
             **_somme(_cartes(n)), "infos": infos, "disques": disques, "services": services}
 
 

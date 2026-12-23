@@ -17,13 +17,14 @@
   <span id="demo" hidden>Exemple, chiffres inventés</span>
   <ul id="legende">
     <li style="--c:#4db5ff">Descente</li><li style="--c:#ff8d4d">Montée</li><li style="--c:#ffd24d">Disques</li>
-    <li style="--c:#3ddc97">Services</li><li style="--c:#b18cff">Invités</li>
+    <li style="--c:#3ddc97">Services</li><li style="--c:#b18cff">Invités</li><li id="sature" style="--c:#ff5d6c" hidden>Lien saturé</li>
   </ul>
 </header>
 <main id="scene">
   <canvas id="fond"></canvas><canvas id="flux"></canvas>
   <canvas id="objets" tabindex="0" role="img" aria-label="Carte du réseau. Le bouton Liste donne les mêmes informations en texte."></canvas>
   <canvas id="repere" hidden aria-hidden="true"></canvas>
+  <p id="aide" hidden>Glisse un élément pour le déplacer. Ailleurs, la carte défile.</p>
   <div id="alerte" role="status" hidden><p></p><button class="voir">Voir</button><button class="connu">Je le connais</button></div>
   <p id="message" role="status" hidden></p>
 </main>
@@ -37,12 +38,18 @@
 </form>
 <nav>
   <button id="b-liste" aria-expanded="false" aria-controls="liste">Liste</button>
-  <button id="b-absents" aria-pressed="false">Absents</button>
+  <select id="b-filtre" aria-label="Ce que la carte montre">
+    <option value="tout">Tout</option><option value="absents">Avec les absents</option><option value="wifi">Wi-Fi</option>
+    <option value="cable">Câble</option><option value="nas">NAS</option>
+  </select>
+  <button id="b-deplacer">Déplacer</button>
   <button id="b-vue">Recentrer</button>
+  <button id="b-ranger" hidden>Tout ranger</button>
+  <button id="b-fini" hidden>Fini</button>
 </nav>
 <section id="fiche"><h2></h2><div></div></section>
 <section id="detail" hidden aria-labelledby="d-nom">
-  <h2 id="d-nom"></h2><button id="b-fermer" aria-label="Fermer la fiche">✕</button>
+  <h2 id="d-nom" title="Glisse ici pour déplacer la fiche"></h2><button id="b-fermer" aria-label="Fermer la fiche">✕</button>
   <div class="defile"><button id="b-connu" hidden>Je le connais</button><div id="d-lignes"></div><div id="d-histoire"></div></div>
 </section>
 <section id="liste" hidden aria-label="Tous les appareils">

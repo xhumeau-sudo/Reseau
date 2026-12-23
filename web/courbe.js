@@ -24,12 +24,12 @@ function courbe(h, debit, mot) {
   const curseur = el("line", { y1: HAUT, y2: BAS + 11, class: "curseur", visibility: "hidden" }, svg);
   const lire = (p) => {
     const cle = (c, t) => { const s = document.createElement("span"); s.style.setProperty("--c", c); s.textContent = t; return s; };
-    if (!p) leg.replaceChildren(...(taux.length ? [cle(COUL[0], "Descente"), cle(COUL[1], "Montée"), cle("#6f86ad", mot)] : ["L'historique se remplit : premiers chiffres dans dix minutes."]));
+    if (!p) leg.replaceChildren(...[cle(COUL[0], "Descente"), cle(COUL[1], "Montée"), cle("#6f86ad", mot)]);
     else leg.replaceChildren(heure(p.t) + " ", ...(p.trou ? ["pas de relevé"] : !p.la ? [mot === "Présent" ? "absent" : "hors ligne"] : p.v[0] == null && p.v[1] == null ? ["débit non mesuré"] : [cle(COUL[0], debit(p.v[0])), cle(COUL[1], debit(p.v[1]))]));
     curseur.setAttribute("visibility", p ? "visible" : "hidden"); if (p) { curseur.setAttribute("x1", x(p.t)); curseur.setAttribute("x2", x(p.t)); }
   };
   svg.addEventListener("pointermove", (e) => {
-    if (!taux.length) return; const r = svg.getBoundingClientRect(), t = fin - 86400 + (((e.clientX - r.left) / r.width) * L - X) / (FIN - X) * 86400;
+    const r = svg.getBoundingClientRect(), t = fin - 86400 + (((e.clientX - r.left) / r.width) * L - X) / (FIN - X) * 86400;
     const p = taux.reduce((a, b) => (Math.abs(b.t - b.dt / 2 - t) < Math.abs(a.t - a.dt / 2 - t) ? b : a)); lire(Math.abs(p.t - p.dt / 2 - t) > p.dt ? { t, trou: 1 } : p);
   });
   for (const e of ["pointerleave", "pointercancel"]) svg.addEventListener(e, () => lire(null));

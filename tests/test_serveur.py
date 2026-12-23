@@ -97,6 +97,13 @@ class TraductionTest(unittest.TestCase):
         s = self.a["Switch"]
         self.assertEqual((s["actif"], s["deduit"], s["down"], s["up"]), (True, True, 100, 200))
 
+    def test_capacite_connue_seulement_sur_la_box(self):
+        """Un lien n'est dit saturé que si on sait ce qu'il peut porter."""
+        c = carte()
+        c["livebox"]["interfaces"][2]["lien_mbps"] = m(1000)
+        a = {x["nom"]: x.get("capacite") for x in maison.traduire(c, reglages())["appareils"]}
+        self.assertEqual((a["Switch"], a["Rep"], a["Tel"]), (1000, None, None))
+
     def test_volets_en_une_seule_case(self):
         v = self.a["2 volets"]
         self.assertEqual(v["infos"], [["Bureau", "fermé"], ["Salon", "ouvert à 25 % (supposé)"]])
