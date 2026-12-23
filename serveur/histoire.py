@@ -18,6 +18,7 @@ BORNE_CASE = 60              # place la plus éloignée du centre, en cases
 TABLES = """
 CREATE TABLE IF NOT EXISTS passage (t INTEGER PRIMARY KEY, dt INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS point (t INTEGER, id TEXT, d INTEGER, u INTEGER, PRIMARY KEY (t, id)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS charge (t INTEGER, id TEXT, cpu REAL, mem REAL, PRIMARY KEY (t, id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS jour (j TEXT, id TEXT, d INTEGER, u INTEGER, present INTEGER NOT NULL, estime INTEGER NOT NULL, PRIMARY KEY (j, id)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS vu (id TEXT PRIMARY KEY, premier INTEGER NOT NULL, connu INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS place (id TEXT PRIMARY KEY, x INTEGER NOT NULL, y INTEGER NOT NULL) WITHOUT ROWID;
@@ -73,8 +74,9 @@ class Histoire:
         return j
 
     # ---------- un passage ----------
-    def noter(self, mesures: dict) -> None:
-        """{id: {actif, suivi, d, u, source, down, up, releves}} : l'état de tout ce qui est connecté, maintenant."""
+    def noter(self, mesures: dict, charges: dict | None = None) -> None:
+        """{id: {actif, suivi, d, u, source, down, up, releves}} : l'état de tout ce qui est connecté, maintenant.
+        charges : {id: (processeur %, mémoire)}, relevé du moment."""
         if not self.bd or not mesures:
             return
         with self._verrou:
@@ -86,6 +88,8 @@ class Histoire:
                 self._decouvrir(neufs, t)
                 if duree and 0 < duree <= TROU:
                     self._ajouter(neufs, t, duree)
+                    self.bd.executemany("INSERT OR REPLACE INTO charge VALUES (?, ?, ?, ?)", [(t, i, *x) for i, x in (charges or {}).items()])
+                self.bd.execute("DELETE FROM charge WHERE t < ?", (t - GARDE_POINTS,))
                 self.bd.execute("DELETE FROM passage WHERE t < ?", (t - GARDE_POINTS,))
                 self.bd.execute("DELETE FROM point WHERE t < ?", (t - GARDE_POINTS,))
                 self.bd.execute("DELETE FROM jour WHERE j < ?", (dt.datetime.fromtimestamp(t - GARDE_JOURS * 86400).strftime("%Y-%m-%d"),))
@@ -139,6 +143,15 @@ class Histoire:
             debut = self.bd.execute("SELECT MIN(j) FROM jour").fetchone()[0]
             return {"heure": t, "pas": PAS, "aujourdhui": self._jour_courant(t), "debut": debut, "points": points, "jours": jours}
 
+    def charge(self, ident: str) -> dict:
+        """Les dernières 24 heures de processeur et de mémoire : [heure, durée, processeur, mémoire], inconnus compris."""
+        if not self.bd:
+            return {"points": []}
+        with self._verrou:
+            t = self._horloge()
+            return {"heure": t, "points": self.bd.execute("SELECT p.t, p.dt, c.cpu, c.mem FROM passage p LEFT JOIN charge c ON c.t = p.t AND c.id = ? "
+                                                          "WHERE p.t > ? ORDER BY p.t", (ident, int(t - 86400))).fetchall()}
+
     # ---------- choix faits sur la carte ----------
     def placer(self, ident: str, x: int, y: int) -> bool:
         if not self.bd or not ident or len(ident) > 80 or max(abs(x), abs(y)) > BORNE_CASE or len(self.places) >= 500 and ident not in self.places:
@@ -175,7 +188,7 @@ def suivre(releve, histoire, dormir=time.sleep, continuer=lambda: True) -> None:
         try:
             releve.etat()
             dormir(REVEIL)
-            histoire.noter(releve.mesures())       # une source essentielle manque : rien, donc un trou
+            histoire.noter(releve.mesures(), releve.charges())       # une source essentielle manque : rien, donc un trou
         except Exception:                                  # noqa: BLE001
             log.exception("Passage de l'historique manqué")
         dormir(max(1.0, PAS - (time.monotonic() - debut)))

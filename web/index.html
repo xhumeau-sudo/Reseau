@@ -41,13 +41,14 @@
     <option value="tout">Tout</option><option value="absents">Avec les absents</option><option value="wifi">Wi-Fi</option>
     <option value="cable">Câble</option><option value="nas">NAS</option>
   </select>
+  <button id="b-charge" hidden>Charge du NAS</button>
   <button id="b-ranger" hidden>Tout ranger</button>
   <button id="b-vue">Recentrer</button>
 </nav>
 <section id="fiche"><h2></h2><div></div></section>
 <section id="detail" hidden aria-labelledby="d-nom">
   <h2 id="d-nom" title="Glisse ici pour déplacer la fiche"></h2><button id="b-fermer" aria-label="Fermer la fiche">✕</button>
-  <div class="defile"><button id="b-connu" hidden>Je le connais</button><div id="d-lignes"></div><div id="d-commandes" role="group" aria-label="Commandes"></div><div id="d-histoire"></div></div>
+  <div class="defile"><button id="b-connu" hidden>Je le connais</button><div id="d-vues" role="group" aria-label="Ce que la fiche montre" hidden><button data-v="general">Général</button><button data-v="charge">Charge</button></div><div id="d-lignes"></div><div id="d-charge"></div><div id="d-commandes" role="group" aria-label="Commandes"></div><div id="d-histoire"></div></div>
 </section>
 <section id="liste" hidden aria-label="Tous les appareils">
   <input id="cherche" type="search" placeholder="Chercher un appareil" aria-label="Chercher un appareil">

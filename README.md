@@ -58,6 +58,13 @@ La carte ne commande rien elle-même : elle montre un bouton pour chaque command
 - La carte refuse d'elle-même la box, les switchs, les répéteurs, le NAS, les passerelles, une prise dont le nom parle d'une box,
   et les conteneurs d'allinone, HomeAdmin, Tailscale et de la carte.
 
+## Processeur et mémoire
+
+« Charge du NAS » (ou l'onglet « Charge » de sa fiche) : processeur et mémoire du NAS, ce qui consomme le plus, et les dernières
+24 heures, un relevé toutes les 5 minutes. Champs lus chez allinone : `nas.processeur_pct`, `nas.memoire_pct` et, s'ils existent,
+`nas.memoire_utilisee_octets`, `nas.memoire_totale_octets`, `nas.conteneurs[].processeur_pct` (part du NAS entier) et
+`.memoire_octets`, `nas.processus[]`. Un champ absent n'est jamais deviné.
+
 ## Historique
 
 Toutes les 5 minutes, la carte note ce qui a circulé et qui est là (`serveur/histoire.py`, un petit fichier SQLite dans le

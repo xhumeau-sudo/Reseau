@@ -39,6 +39,12 @@ h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--doux); }
 #d-commandes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; } #d-commandes:empty { display: none; } #d-commandes p { flex-basis: 100%; margin: 0; }
 #d-commandes .oui { border-color: #ff8d4d; background: #4a2b1c; font-weight: 600; }
 #b-connu { width: 100%; margin-bottom: 8px; }
+#d-vues, .choix { display: flex; gap: 6px; margin: 2px 0 8px; } #d-vues button, .choix button { flex: 1; min-height: 34px; padding: 0 10px; border-radius: 10px; font-size: 14px; } .choix { margin: 6px 0 4px; }
+.part { display: block; height: 4px; border-radius: 2px; background: linear-gradient(var(--c), var(--c)) 0 0 / var(--p) 100% no-repeat, #ffffff14; }
+.jauge { margin-bottom: 8px; } .jauge .part { height: 7px; border-radius: 4px; margin-top: 2px; }
+.rang { display: block; width: 100%; min-height: 0; padding: 3px 0 5px; border: 0; border-radius: 4px; background: none; text-align: left; } button.rang:hover { background: #ffffff0d; }
+.plus { width: 100%; min-height: 34px; margin: 2px 0 6px; font-size: 14px; } p.note { margin: 6px 0; color: var(--doux); font-size: 14px; }
+@media (pointer: coarse) { #d-vues button, .choix button, .plus { min-height: 44px; } .rang { padding: 9px 0; } }
 h3 { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--bord); font-size: 14px; font-weight: 600; color: var(--doux); }
 .courbe svg { display: block; width: 100%; touch-action: pan-y; }
 .courbe text { fill: var(--doux); font-size: 11px; }
@@ -68,7 +74,7 @@ footer { padding: 6px 16px 10px; font-size: 13px; color: var(--doux); }
 @media (max-width: 599px) {
   #fiche { display: flex; gap: 10px; align-items: baseline; padding: 8px 14px; font-size: 14px; }
   #fiche h2 { flex: none; }
-  nav { gap: 6px; } nav button { flex: none; padding: 0 12px; } #b-filtre { flex: 0 1 140px; padding: 0 6px; }
+  #b-charge { display: none; } nav { gap: 6px; } nav button { flex: none; padding: 0 12px; } #b-filtre { flex: 0 1 140px; padding: 0 6px; }
   #alerte { width: 100%; } #alerte p { flex-basis: 100%; }
   #fiche h2 .long, #fiche .l + .l { display: none; }
   #fiche > div { flex: 1; min-height: 0; }
@@ -79,7 +85,7 @@ footer { padding: 6px 16px 10px; font-size: 13px; color: var(--doux); }
   body { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr) 264px; }
   #scene { grid-area: 1 / 1 / -1 / 2; }
   header, nav, #fiche, footer { grid-column: 2; }
-  nav { flex-wrap: wrap; } nav button { flex: 1 0 auto; padding: 0 10px; } #b-vue { margin: 0; }
+  #b-charge { display: none; } nav { flex-wrap: wrap; } nav button { flex: 1 0 auto; padding: 0 10px; } #b-vue { margin: 0; }
   #fiche { margin: 4px 16px; overflow-y: auto; }
   #fiche > div { max-height: none; }
   #fiche .l { display: block; } #fiche .l span { display: block; }

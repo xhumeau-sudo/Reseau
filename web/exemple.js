@@ -30,9 +30,10 @@ const exemple = (() => {
       wifi: { down: somme("down", wifi), up: somme("up", wifi), mesure: t },
       memoire: true, jour: total, places: f.places, nouveaux: exemple.connu ? {} : { "Téléphone d'un ami": debut },
       nas: { id: "nas", histoire: "nas", nom: "NAS", ip: "192.0.2.10", parent: "Switch", suppose: true, down: va("nd", 3e5), up: va("nu", 1.1e6), mesure: t,
-        infos: [["Processeur", Math.round(va("cpu", 14)) + " %"], ["Mémoire", "46 %"], ["Température", "36 °C"]],
+        charge: { cpu: Math.round(va("cpu", 14)), mem: 46, utilise: 4.6 * 2 ** 30, total: 10 * 2 ** 30, mesure: t }, processus: [{ nom: "Indexation", cpu: va("ix", 3), mem: 210 * 2 ** 20 }, { nom: "Sauvegarde", cpu: va("sv", 1.2), mem: 90 * 2 ** 20 }],
+        infos: [["Processeur", Math.round(v.cpu * 14) + " %"], ["Mémoire", "46 %"], ["Température", "36 °C"]],
         disques: [1, 2].map((i) => ({ id: "d" + i, nom: "Disque " + i, lecture: va("l" + i, 4e6), ecriture: va("e" + i, 1.5e6), infos: [["État", "bon"]] })),
-        services: SERVICES.map(([nom, icone, ok = true], i) => ({ nom, icone, ok, port: 8000 + i, conteneurs: [] })) },
+        services: SERVICES.map(([nom, icone, ok = true], i) => ({ nom, icone, ok, port: 8000 + i, conteneurs: [], histoire: "s:" + nom, cpu: ok ? va("c" + nom, 5 / (i + 1)) : null, mem: ok ? (900 / (1 + (i * 3) % 7)) * 2 ** 20 : null })) },
       appareils };
   };
   f.places = {};
@@ -44,6 +45,11 @@ const exemple = (() => {
     }
     const jour = (k) => new Date(Date.now() - k * 864e5).toLocaleDateString("sv");
     return { heure: t, pas: 300, aujourdhui: jour(0), debut: jour(20), points, jours: [0, 1, 2, 3, 4, 5, 6].map((k) => [jour(k), d * 3e4 * (1 + k % 3), u * 3e4, 40000 + k * 3000, 0]) };
+  };
+  f.charge = (id) => {
+    const t = Date.now() / 1000, points = [];
+    for (let i = 287; i >= 0; i--) if (i < 200 || i > 215) { const o = Math.max(0.1, 1 + Math.sin(i / 17) * 0.5 + Math.sin(i / 5.3) * 0.4); points.push([t - i * 300, 300, id === "nas" ? 14 * o : 2 * o, id === "nas" ? 44 + 3 * o : (300 + 20 * o) * 2 ** 20]); }
+    return { heure: t, points };
   };
   return f;
 })();

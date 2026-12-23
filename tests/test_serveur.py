@@ -265,6 +265,24 @@ class HistoireTest(unittest.TestCase):
         self.passe(3 * 86400, tel={})
         self.assertEqual(self.h.bd.execute("SELECT COUNT(*) FROM point").fetchone()[0], 0)
 
+    def test_processeur_et_memoire_du_nas_et_de_chaque_service(self):
+        c = carte()
+        c["nas"]["memoire_pct"] = m(46)
+        c["nas"]["conteneurs"] = [{"nom": "radarr", "en_marche": m(True), "processeur_pct": m(1.5), "memoire_octets": m(1000)},
+                                  {"nom": "radarr-db", "en_marche": m(True), "processeur_pct": m(0.5), "memoire_octets": m(None)},
+                                  {"nom": "sonarr", "en_marche": m(True)}, {"nom": "arrete", "en_marche": m(False), "processeur_pct": m(0), "memoire_octets": m(0)}]
+        c["nas"]["processus"] = [{"nom": "synoindexd", "processeur_pct": m(3), "memoire_octets": m(7)}]
+        e = maison.traduire(c, reglages())
+        s = {x["nom"]: (x["cpu"], x["mem"]) for x in e["nas"]["services"]}
+        self.assertEqual((s["Radarr"], s["Sonarr"], s["Arrete"]), ((2.0, 1000), (None, None), (None, None)))
+        self.assertEqual(e["nas"]["processus"], [{"nom": "synoindexd", "cpu": 3, "mem": 7}])
+        self.assertEqual(e["charges"], {"nas": (5, 46), "s:Radarr": (2.0, 1000)})
+        for _ in range(2):
+            self.t += 300
+            self.h.noter({"tel": {"actif": True, "suivi": True, "d": None, "u": None, "source": "", "down": None, "up": None, "releves": None}}, e["charges"])
+        self.assertEqual([p[1:] for p in self.h.charge("nas")["points"]], [(300, 5, 46)])
+        self.assertEqual([p[1:] for p in self.h.charge("s:Sonarr")["points"]], [(300, None, None)])     # inconnu, jamais zéro
+
     def test_dossier_interdit_la_carte_marche_quand_meme(self):
         with self.assertLogs("reseau", "ERROR"):
             h = Histoire("/dev/null/x")
@@ -280,8 +298,10 @@ class HistoireTest(unittest.TestCase):
                     raise RuntimeError
             def mesures(self):
                 return {}
+            def charges(self):
+                return {}
         class H:
-            def noter(self, x):
+            def noter(self, x, charges):
                 notes.append(x)
         with self.assertLogs("reseau", "ERROR"):
             histoire.suivre(R(), H(), lambda s: None, lambda: tours.append(1) or len(tours) <= 3)

@@ -9,6 +9,8 @@
   const nb = (x) => x.toLocaleString("fr-FR", { maximumFractionDigits: x < 10 ? 1 : 0 });
   const debit = (o) => { if (o == null) return "–"; const b = o * 8; if (b > 0 && b < 1e3) return "< 1 kb/s"; return b >= 1e9 ? nb(b / 1e9) + " Gb/s" : b >= 1e6 ? nb(b / 1e6) + " Mb/s" : nb(Math.round(b / 1e3)) + " kb/s"; };
   const volume = (o) => (o == null ? "–" : o >= 1e9 ? nb(o / 1e9) + " Go" : o >= 1e6 ? nb(o / 1e6) + " Mo" : nb(Math.round(o / 1e3)) + " ko");
+  const pct = (v) => (v == null ? "–" : v > 0 && v < 0.1 ? "< 0,1 %" : nb(v) + " %");
+  const memoire = (o) => (o == null ? "–" : o >= 1000 * 2 ** 20 ? (o / 2 ** 30).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " Go" : nb(Math.round(o / 2 ** 20)) + " Mo");      // comme DSM : 1 Go = 1024 Mo
   const duree = (s) => { const m = Math.round(s / 60), h = Math.floor(m / 60), j = Math.floor(h / 24); return j > 1 ? `${j} jours` : h ? `${h} h ${String(m % 60).padStart(2, "0")}` : `${m} min`; };
   const jourHeure = (d) => new Date(d).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
   const octets = (o) => (o == null ? "–" : o >= 1e6 ? nb(o / 1e6) + " Mo/s" : nb(Math.round(o / 1e3)) + " ko/s");
@@ -403,6 +405,7 @@
     if (n.service) {
       const s = n.service, c = s.conteneurs || [];
       return [["État", s.ok == null ? "inconnu" : s.ok ? "en marche" : s.port ? "ne répond pas" : "arrêté"], ...(s.port ? [["Port", String(s.port)]] : []),
+        ...(s.cpu != null ? [["Processeur", pct(s.cpu)]] : []), ...(s.mem != null ? [["Mémoire", memoire(s.mem)]] : []),
         ...c.map(([nom, e]) => ["Conteneur " + nom, e])];
     }
     if (n.disque) return [["Lecture", octets(n.disque.lecture)], ["Écriture", octets(n.disque.ecriture)], ...n.disque.infos];
@@ -418,7 +421,10 @@
     if (n) {
       const col = teinte(n); $("detail").style.borderColor = n.appareil && !n.appareil.actif ? "#8594ad" : col === "#f1f6ff" ? n.couleur : [col].flat()[0];
       $("d-nom").textContent = n.nom; $("d-lignes").replaceChildren(...lignes(n).map((l) => ligne(...l)));
-      $("b-connu").hidden = !estNeuf(n.id); commandes(n); histoire(n);
+      $("b-connu").hidden = !estNeuf(n.id); commandes(n);
+      const nas = n.id === "nas" && n.nas.charge, seul = nas && vueNas === "charge"; $("d-vues").hidden = !nas; $("d-lignes").hidden = $("d-histoire").hidden = seul; $("d-charge").hidden = !(seul || n.service);
+      for (const b of $("d-vues").children) b.setAttribute("aria-pressed", b.dataset.v === vueNas);
+      if (seul || n.service) peindreCharge(n); if (!seul) histoire(n);
     }
     const parents = new Set(etat.appareils.map((a) => a.parent));      // un répéteur répéterait le débit des siens
     const top = etat.appareils.filter((a) => a.actif && !a.deduit && !parents.has(a.id) && a.down != null).sort((a, b) => b.down + b.up - a.down - a.up).slice(0, 3);
@@ -426,7 +432,7 @@
     d.replaceChildren(...(top.length ? top.map((a) => ligne(a.nom, sens(a))) : [ligne("Débits non mesurés", "")]));
   }
   function choisir(id) {
-    choisi = id; if (!id) poserFiche(null); repeindre(); fiche(); alerte(); retour();
+    choisi = id; if (!id) { poserFiche(null); vueNas = "general"; tous = false; } repeindre(); fiche(); alerte(); retour();
     const n = noeuds.find((x) => x.id === id), [d, b] = couvert();                 // jamais caché sous sa propre fiche
     if (n && (n.px > larg - d - 30 || n.py > haut - b - 30)) aller(id); else if (!n && ajuste) { cadrer(); repeindre(); }
   }
@@ -477,6 +483,49 @@
     return h.points.length ? [titre, courbe(h, debit, mot), ...o] : [titre, "Il se remplit : premiers chiffres dans dix minutes."];
   }
 
+  // ---------- processeur et mémoire : jauges du NAS, qui consomme, et les dernières 24 heures ----------
+  let vueNas = "general", tri = "cpu", tous = false, passe = { cle: null, le: 0 }, jauges = "";
+  const COULEURS = { cpu: "#1fa694", mem: "#9a7bea" };
+  function part(v, couleur) { const b = document.createElement("i"); b.className = "part"; b.style.setProperty("--p", Math.max(0, Math.min(1, v || 0)) * 100 + "%"); b.style.setProperty("--c", couleur); return b; }
+  function peindreCharge(n) {
+    const cle = n.service ? n.service.histoire : "nas", d = $("d-charge");
+    if (cle !== passe.cle) { passe = { cle, le: 0 }; jauges = ""; d.replaceChildren(document.createElement("div"), document.createElement("div")); }
+    if (n.nas) {
+      const c = n.nas.charge, qui = [...n.nas.services.map((s) => ({ nom: s.nom, id: "s:" + s.nom, cpu: s.cpu, mem: s.mem })), ...n.nas.processus.map((p) => ({ ...p, nom: p.nom + " (DSM)" }))].filter((x) => x[tri] != null).sort((a, b) => b[tri] - a[tri]);
+      const neuf = JSON.stringify([c, qui, tri, tous]);
+      if (neuf !== jauges) { jauges = neuf; const foyer = d.contains(document.activeElement) && document.activeElement.dataset.f; d.firstChild.replaceChildren(...consommateurs(c, qui)); if (foyer) d.querySelector(`[data-f="${CSS.escape(foyer)}"]`)?.focus({ preventScroll: true }); }
+    }
+    if (passe.h && passe.tri !== tri) journee(n);
+    if (Date.now() - passe.le < 60000) return; passe.le = Date.now();
+    (enExemple ? Promise.resolve(exemple.charge(cle)) : api("charge", b64(cle)).then((r) => { if (!r.ok) throw r.status; return r.json(); })).then((h) => {
+      if (passe.cle === cle) { passe.h = h; journee(n); }
+    }, () => { if (passe.cle === cle) passe.le = Date.now() - 45000; });
+  }
+  function journee(n) {                                       // le NAS : la grandeur choisie ; un service : les deux
+    const { h } = passe, a = (k) => (!n.nas || k === (tri === "cpu" ? 2 : 3)) && h.points.some((p) => p[k] != null), o = []; passe.tri = tri;
+    if (a(2)) o.push(courbeCharge(h, 2, "Processeur", pct, COULEURS.cpu, n.nas ? 100 : 0));
+    if (a(3)) o.push(courbeCharge(h, 3, "Mémoire", n.nas ? pct : memoire, COULEURS.mem, n.nas ? 100 : 0));
+    if (!o.length && n.nas) { const p = document.createElement("p"); p.className = "note"; p.textContent = "Dernières 24 heures : premiers chiffres dans dix minutes."; o.push(p); }
+    $("d-charge").lastChild.replaceChildren(...o);
+  }
+  function consommateurs(c, qui) {
+    const jauge = (nom, v, texte, k) => { const l = ligne(nom, texte), j = document.createElement("div"); j.className = "jauge"; j.append(l, part(v / 100, v >= 90 ? C.panne : COULEURS[k])); return j; };
+    const o = [jauge("Processeur", c.cpu, pct(c.cpu), "cpu"), jauge("Mémoire", c.mem, pct(c.mem) + (c.utilise && c.total ? ` · ${memoire(c.utilise)} sur ${memoire(c.total)}` : ""), "mem")];
+    const h = document.createElement("h3"); h.textContent = "Ce qui consomme"; o.push(h);
+    const choix = document.createElement("div"); choix.className = "choix";
+    for (const [k, t] of [["cpu", "Processeur"], ["mem", "Mémoire"]]) { const b = bouton(t, () => { tri = k; fiche(); }); b.dataset.f = k; b.setAttribute("aria-pressed", tri === k); choix.append(b); }
+    if (!qui.length) { const p = document.createElement("p"); p.className = "note"; p.textContent = "All-in-One ne donne pas encore le détail par service."; if (!etat.nas.services.some((s) => s.cpu != null || s.mem != null)) return [...o, p]; o.push(choix, p); return o; }
+    o.push(choix);
+    for (const x of tous ? qui : qui.slice(0, 6)) {
+      const b = document.createElement(x.id ? "button" : "div"); b.className = "rang"; b.append(ligne(x.nom, tri === "cpu" ? pct(x.cpu) : memoire(x.mem)), part(x[tri] / (qui[0][tri] || 1), COULEURS[tri]));
+      if (x.id) { b.dataset.f = x.id; b.onclick = () => montrer(x.id); } o.push(b);
+    }
+    if (qui.length > 6) { const b = bouton(tous ? "Voir moins" : `Tout voir (${qui.length})`, () => { tous = !tous; fiche(); }, "plus"); b.dataset.f = "tous"; o.push(b); }
+    return o;
+  }
+  for (const b of $("d-vues").children) b.onclick = () => { vueNas = b.dataset.v; fiche(); };
+  $("b-charge").onclick = () => { vueNas = "charge"; montrer("nas"); };
+
   // ---------- commandes : seulement celles qu'All-in-One annonce, et toujours confirmées ----------
   const VERBES = { allumer: "Allumer", couper: "Couper", demarrer: "Lancer le nettoyage", base: "Renvoyer à la base", redemarrer: "Redémarrer" };
   let ordre = { cle: "", confirme: null };
@@ -525,7 +574,7 @@
     try { if (!enExemple && !(await api("connu", b64(id))).ok) throw 0; } catch { message("Pas enregistré : la carte ne répond pas. Réessaie."); return; }
     delete etat.nouveaux[id]; if (enExemple) exemple.connu = true; alerte(); fiche(); repeindre();
   }
-  const montrer = (id) => { if (!noeuds.some((n) => n.id === id)) filtrerPar(etat.appareils.find((a) => a.id === id)?.actif ? "tout" : "absents"); choisir(id); aller(id); };
+  const montrer = (id) => { if (!noeuds.some((n) => n.id === id)) filtrerPar(etat.appareils.find((a) => a.id === id)?.actif === false ? "absents" : "tout"); choisir(id); aller(id); };
   $("alerte").querySelector(".voir").onclick = () => montrer($("alerte").dataset.id);
   $("alerte").querySelector(".connu").onclick = () => connaitre($("alerte").dataset.id);
   $("b-connu").onclick = () => connaitre(choisi);
@@ -596,7 +645,7 @@
 
   // ---------- arrivée des données ----------
   function appliquer(e) {
-    etat = e; if (!sur) aRanger();
+    etat = e; if (!sur) aRanger(); $("b-charge").hidden = !e.nas?.charge;
     const nouveau = JSON.stringify([filtre, e.places, e.internet.modele, e.appareils.map((a) => [a.id, a.actif, a.lien, a.nom, a.icone, a.parent, a.suppose]), e.nas && [e.nas.nom, e.nas.parent, e.nas.disques.map((d) => d.id), e.nas.services.map((s) => s.nom)]]);
     if (nouveau !== plan) {
       plan = nouveau;

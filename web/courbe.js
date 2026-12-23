@@ -37,3 +37,34 @@ function courbe(h, debit, mot) {
   svg.setAttribute("aria-label", `Débit des dernières 24 heures. Le plus fort : ${pic(0)} en descente, ${pic(1)} en montée.`);
   lire(null); return boite;
 }
+
+// Une seule grandeur sur 24 heures (processeur ou mémoire). plafond : 100 pour un pourcentage du NAS, sinon le plus haut relevé.
+function courbeCharge(h, k, titre, texte, couleur, plafond) {
+  const L = 320, H = 66, X = 4, HAUT = 6, BAS = 50, FIN = L - 4, NS = "http://www.w3.org/2000/svg", fin = h.heure;
+  const el = (n, a) => { const e = document.createElementNS(NS, n); for (const c in a) e.setAttribute(c, a[c]); svg?.append(e); return e; };
+  let svg = null; svg = el("svg", { viewBox: `0 0 ${L} ${H}`, role: "img" });
+  const boite = document.createElement("div"), leg = document.createElement("p"); boite.className = "courbe"; leg.className = "lecture"; boite.append(leg, svg);
+  const vus = h.points.filter((p) => p[k] != null), haut = Math.max(...vus.map((p) => p[k])), moyenne = vus.reduce((s, p) => s + p[k] * p[1], 0) / vus.reduce((s, p) => s + p[1], 0);
+  const max = plafond || haut || 1, x = (t) => X + ((t - fin + 86400) / 86400) * (FIN - X), y = (v) => BAS - (Math.min(v, max) / max) * (BAS - HAUT);
+  for (const v of [max, max / 2]) el("line", { x1: X, x2: FIN, y1: y(v), y2: y(v), class: "grille" });
+  el("line", { x1: X, x2: FIN, y1: BAS, y2: BAS, class: "axe" });
+  const m = new Date(fin * 1000); m.setMinutes(0, 0, 0); m.setHours(Math.floor(m.getHours() / 6) * 6);
+  for (let t = m / 1000; t > fin - 86400; t -= 21600) if (x(t) > 14 && x(t) < L - 14) el("text", { x: x(t), y: H - 3, "text-anchor": "middle" }).textContent = new Date(t * 1000).getHours() + " h";
+  let d = "", avant = null;
+  for (const p of h.points) { if (p[k] == null) { avant = null; continue; } const suite = avant && p[0] - avant[0] < 1.5 * p[1];
+    d += `${suite ? "L" : `M${x(p[0] - p[1]).toFixed(1)} ${y(p[k]).toFixed(1)}L`}${x(p[0]).toFixed(1)} ${y(p[k]).toFixed(1)}`; avant = p; }
+  el("path", { d, class: "trait", stroke: couleur });
+  const curseur = el("line", { y1: HAUT, y2: BAS, class: "curseur", visibility: "hidden" });
+  const lire = (p) => {
+    const s = document.createElement("span"); s.style.setProperty("--c", couleur); s.textContent = titre;
+    leg.replaceChildren(s, p ? `${new Date(p[0] * 1000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })} : ${p[k] == null ? "pas de relevé" : texte(p[k])}` : `24 h : moyenne ${texte(moyenne)}, pic ${texte(haut)}`);
+    curseur.setAttribute("visibility", p ? "visible" : "hidden"); if (p) { curseur.setAttribute("x1", x(p[0])); curseur.setAttribute("x2", x(p[0])); }
+  };
+  svg.addEventListener("pointermove", (e) => {
+    const r = svg.getBoundingClientRect(), t = fin - 86400 + (((e.clientX - r.left) / r.width) * L - X) / (FIN - X) * 86400;
+    const p = h.points.reduce((a, b) => (Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a)); lire(Math.abs(p[0] - t) > 1.5 * p[1] ? [t, 300, null, null] : p);
+  });
+  for (const e of ["pointerleave", "pointercancel"]) svg.addEventListener(e, () => lire(null));
+  svg.setAttribute("aria-label", `${titre}, dernières 24 heures : moyenne ${texte(moyenne)}, plus haut ${texte(haut)}.`);
+  lire(null); return boite;
+}

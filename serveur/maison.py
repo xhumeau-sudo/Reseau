@@ -259,6 +259,16 @@ def _cartes(n: dict) -> list[dict]:
     return [x for x in n["reseau"] if not x["interface"].startswith("tailscale")]
 
 
+def _charge(x: dict) -> dict:
+    """Processeur (part du NAS entier, en %) et mémoire (octets) ; inconnus tant qu'allinone ne les donne pas."""
+    return {"cpu": _v(x.get("processeur_pct")), "mem": _v(x.get("memoire_octets"))}
+
+
+def _charges(liste: list[dict]) -> dict:
+    """Somme des charges connues ; inconnue si aucune ne l'est."""
+    return {k: sum(v) if (v := [c[k] for c in liste if c[k] is not None]) else None for k in ("cpu", "mem")}
+
+
 def _installes(n: dict) -> list[dict]:
     """Tout ce qui est installé sur le NAS : les services d'allinone, puis les conteneurs qu'aucun d'eux ne représente.
     Un conteneur annexe (« appli-updater » à côté de « appli ») est dit dans la fiche du principal."""
@@ -275,6 +285,8 @@ def _installes(n: dict) -> list[dict]:
             out.append(chef)
         if _permises(c, "conteneur"):
             chef.setdefault("commandes", []).append({"id": "c:" + nom, "nom": nom, "commandes": _permises(c, "conteneur")})
+        if marche:
+            chef.setdefault("charges", []).append(_charge(c))
         chef["conteneurs"].append([nom, "état inconnu" if marche is None else "en marche" if marche else "arrêté"])
         chefs.setdefault(nom, chef)
     return out[:len(n["services"])] + sorted(out[len(n["services"]):], key=lambda s: s["nom"])
@@ -302,13 +314,17 @@ def _nas(n: dict, moi: dict | None, reglages) -> dict | None:
     for s in _installes(n):
         perso = reglages.services.get(s["nom"], {})
         if not perso.get("masquer"):
-            services.append({**s, "nom": perso.get("nom") or s["nom"], "icone": perso.get("icone") or ICONES_SERVICES.get(s["nom"].lower(), "serveur")})
+            charges = _charges(s.pop("charges", []))
+            services.append({**s, **charges, "histoire": "s:" + s["nom"], "nom": perso.get("nom") or s["nom"], "icone": perso.get("icone") or ICONES_SERVICES.get(s["nom"].lower(), "serveur")})
     disques = [{"id": d["id"], "nom": d["nom"], "lecture": _v(d["lecture_octets_s"]), "ecriture": _v(d["ecriture_octets_s"]),
                 "infos": ([["Modèle", d["modele"]]] if d.get("modele") else []) + [["État", {"normal": "bon"}.get(v, v)] for v in [_v(d["etat"])] if v]
                 + [["Température", f"{t} °C"] for t in [_v(d["temperature_c"])] if t is not None]}
                for d in sorted(n["disques"], key=lambda d: d["nom"] or "")]
     return {"id": (moi or {}).get("id", "nas"), "nom": reglages.nas_nom or (moi or {}).get("nom") or n.get("modele") or "NAS",
             "ip": (moi or {}).get("ip", ""), "parent": (moi or {}).get("parent", "livebox"), "suppose": (moi or {}).get("suppose", True), "capacite": (moi or {}).get("capacite"),
+            "charge": {"cpu": _v(n["processeur_pct"]), "mem": _v(n["memoire_pct"]), "utilise": _v(n.get("memoire_utilisee_octets")),
+                       "total": _v(n.get("memoire_totale_octets")), "mesure": _ts((n["processeur_pct"] or {}).get("a"))},
+            "processus": [{"nom": str(p["nom"])[:60], **_charge(p)} for p in n.get("processus") or [] if p.get("nom")][:20],
             **_somme(_cartes(n)), "infos": infos, "disques": disques, "services": services}
 
 
@@ -339,6 +355,10 @@ def traduire(c: dict, reglages) -> dict:
     if nas:
         nas["histoire"] = identifiant(c["nas"]["id"])
         mesures[nas["histoire"]] = _mesure(_cartes(c["nas"]), True, c["nas"]["id"].startswith("mac:"))
+    charges = {}
+    if nas:
+        charges = {"nas": nas["charge"], **{s["histoire"]: s for s in nas["services"]}}
+        charges = {i: (x["cpu"], x["mem"]) for i, x in charges.items() if (x["cpu"], x["mem"]) != (None, None)}
     if not all(sources[n]["a_jour"] for n in RELEVES if n in sources):       # réponse incomplète : pas de passage dans l'historique
         mesures = {}
     cibles = {identifiant(a["id"]): {"id": a["id_source"], "genre": "appareil", "commandes": p} for a in bruts if (p := _permises(a, "appareil"))}
@@ -349,5 +369,5 @@ def traduire(c: dict, reglages) -> dict:
             "erreurs": [f"Pas de mesure récente : {s['quoi']}" for n, s in sources.items() if n in ESSENTIELLES and not s["a_jour"]],
             "internet": {"enligne": _v(net["connecte"]), "latence": _v(net["ping_ms"]), "modele": c["livebox"].get("modele") or "Livebox",
                          "marche_s": _v(c["livebox"].get("en_marche_depuis_s")), "lien": _v(net.get("type_lien")) or "", **_debit(net)},
-            "wifi": _somme(wifis), "mesures": mesures, "cibles": cibles,
+            "wifi": _somme(wifis), "mesures": mesures, "charges": charges, "cibles": cibles,
             "nas": nas, "appareils": sorted((a for a in appareils if not a.pop("masquer")), key=lambda a: (a["nom"].casefold(), a["id"]))}

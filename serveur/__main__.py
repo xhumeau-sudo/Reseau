@@ -153,6 +153,8 @@ def fabrique(releve, code: str, portail: str = ""):
                     return self._json(releve.etat())
                 if histoire and quoi == "historique" and len(args) == 1:
                     return self._json(histoire.details(_texte(args[0])))
+                if histoire and quoi == "charge" and len(args) == 1:
+                    return self._json(histoire.charge(_texte(args[0])))
                 if quoi in ("preparer", "agir") and not ecrire:
                     return self._envoie(403, "Demande refusée.", "text/plain")
                 if quoi == "preparer" and len(args) == 2:
