@@ -40,7 +40,7 @@ D'allinone seulement, par `GET /api/network/map` (format 1). `serveur/maison.py`
 
 ## Déplacer les éléments, filtrer
 
-« Déplacer » : glisser un élément le pose dans une autre case ; ailleurs, la carte défile. Les places sont gardées par le serveur
+À la souris, glisser un élément le pose dans une autre case. Au doigt : rester appuyé dessus puis glisser, ou toucher « Déplacer » d'abord. Ailleurs, la carte défile. Les places sont gardées par le serveur
 (`/api/place/…`), les mêmes sur tous les écrans. « Tout ranger » remet la disposition automatique.
 
 Le filtre montre tout, les absents aussi, le Wi-Fi, le câble ou le NAS, sans rien déplacer.

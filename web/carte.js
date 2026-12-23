@@ -44,12 +44,12 @@
     return { places, fin: s - 1 };
   }
 
-  function construire() {
+  function construire(entier) {
     const v = new Map(liens.map((l) => [l.a.id, l.v]));              // les points en route continuent
-    dimensionner(); for (const l of liens) l.v = v.get(l.a.id);
+    if (atelier || (!ajuste && !entier && noeuds.length)) poserTout(); else dimensionner();      // vue réglée à la main : l'échelle ne change pas
+    for (const l of liens) l.v = v.get(l.a.id);
   }
   function dimensionner() {
-    if (atelier) return poserTout();                                 // en déplaçant, l'échelle ne change pas
     PAS = SERRE; ky = 0.57; poserTout(); grande = echelle() < LISIBLE - 2;
     if (!grande) return;
     PAS = AERE; poserTout();
@@ -293,7 +293,7 @@
     for (const n of noeuds) {
       const mort = n.appareil ? !n.appareil.actif : n.service ? n.service.ok === false : n.id === "internet" && etat.internet.enligne === false;
       const [x, y] = P(n.x, n.y), T = cam.s;
-      n.px = x; n.py = y; n.r = Math.max(20, n.t * T * 1.1);
+      n.px = x; n.py = y; n.boite = null;
       if (n.id === choisi || n === prise?.n) { c.beginPath(); c.ellipse(x, y, T * (n.t + 0.55), T * (n.t + 0.55) * ky, 0, 0, 7); c.fillStyle = "#4db5ff33"; c.fill(); c.strokeStyle = C.down; c.lineWidth = 2; c.stroke(); }
       if (n.genre === "globe") {
         const cy = y - T * 0.45, g = c.createRadialGradient(x, cy, 0, x, cy, T * 1.5); g.addColorStop(0, (mort ? C.panne : C.down) + "66"); g.addColorStop(1, "#4db5ff00");
@@ -330,7 +330,7 @@
       // L'essentiel évite les dessins ; un appareil est nommé au-dessus de lui, ou en dessous si rien d'autre n'y est
       const libres = places.filter((r) => hors(r, dessins)), ici = n.infra ? libres[0] || places[0] : places.find((r) => r[1] === dessus[1]) || libres[0];
       if (!ici) continue;
-      boites.push(ici); const [x, y] = ici, panne = n.service?.ok === false && n.service.port, absent = n.appareil && !n.appareil.actif;
+      boites.push(ici); n.boite = ici; const [x, y] = ici, panne = n.service?.ok === false && n.service.port, absent = n.appareil && !n.appareil.actif;
       c.beginPath(); c.roundRect(x, y, lw, lh, 4); c.fillStyle = "#0b1424e0"; c.fill();
       if (n.infra) { c.strokeStyle = "#34496e"; c.lineWidth = 1; c.stroke(); }
       c.fillStyle = neuf ? C.neuf : panne ? C.panne : absent ? "#5b6b85" : n.couleur; c.fillRect(x + 3, y + 3, 2.5, lh - 6);
@@ -379,7 +379,7 @@
     const r = $("scene").getBoundingClientRect(); if (!r.width || !r.height) return;
     larg = r.width; haut = r.height; dpr = Math.min(3, devicePixelRatio || 1);
     for (const c of [cv.fond, cv.flux, cv.objets]) { c.width = Math.round(larg * dpr); c.height = Math.round(haut * dpr); }
-    if (etat) { construire(); if (ajuste || !cam.base) cadrer(); else { cam.base = echelle(); borner(); } repeindre(); }
+    if (etat) { construire(true); if (ajuste || !cam.base) cadrer(); else { cam.base = echelle(); borner(); } repeindre(); }
   }
 
   // ---------- fiche et liste ----------
@@ -562,7 +562,7 @@
     if (oui && !etat) return;
     if (oui) choisir(null);
     atelier = oui; prise = null; $("aide").hidden = !oui; $("b-fini").hidden = !oui; for (const b of ["b-liste", "b-filtre", "b-deplacer", "b-vue"]) $(b).hidden = oui;
-    aRanger(); construire(); if (grande) borner(); else cadrer(); alerte(); repeindre();
+    aRanger(); construire(true); if (grande) borner(); else cadrer(); alerte(); repeindre();
   }
   let sur = 0;
   function aRanger() { clearTimeout(sur); sur = 0; $("b-ranger").textContent = "Tout ranger"; $("b-ranger").hidden = !atelier || !Object.keys(etat.places || {}).length; }
@@ -672,12 +672,23 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden) releve(); });   // téléphone rallumé : tout de suite à jour
 
   // ---------- gestes ----------
-  const doigts = new Map(); let bouge = 0, dernier = { t: 0, x: 0, y: 0 }, pince = 0, elan = [];
+  const doigts = new Map(); let appui = 0, bouge = 0, dernier = { t: 0, x: 0, y: 0 }, pince = 0, elan = [];
   const zoom = (f, x, y) => { const s = Math.min(Math.max(90, cam.base * 3), Math.max(cam.base, cam.s * f)), r = s / cam.s; cam.x = x - (x - cam.x) * r; cam.y = y - (y - cam.y) * r; cam.s = s; borner(); ajuste = false; vitesse = trajet = null; repeindre(); };
   const ici = (e) => { const r = cv.objets.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  const sous = (x, y) => noeuds.map((n) => [Math.hypot(n.px - x, (n.py + n.haut) / 2 - y), n]).filter(([d, n]) => d < n.r).sort((a, b) => a[0] - b[0])[0]?.[1];
+  // Élément sous le pointeur : son dessin et son socle entier d'abord, puis son étiquette
+  function sous(x, y) {
+    const l = noeuds.filter((n) => Math.abs(n.px - x) <= Math.max(24, n.t * cam.s) && y >= n.haut - 6 && y <= n.py + n.t * cam.s * ky + 4);
+    const ecart = (n) => Math.hypot(n.px - x, (n.py + n.haut) / 2 - y);
+    return l.sort((a, b) => ecart(a) - ecart(b))[0] || noeuds.find((n) => n.boite && x >= n.boite[0] && x <= n.boite[2] && y >= n.boite[1] && y <= n.boite[3]);
+  }
   const o = cv.objets;
-  o.addEventListener("pointerdown", (e) => { o.setPointerCapture(e.pointerId); doigts.set(e.pointerId, ici(e)); if (doigts.size === 1) { bouge = 0; vitesse = trajet = null; elan = []; const n = atelier && sous(...ici(e)); if (n) saisir(n, ...ici(e)); } else lacher(false); pince = 0; });
+  o.addEventListener("pointerdown", (e) => { o.setPointerCapture(e.pointerId); doigts.set(e.pointerId, ici(e)); if (doigts.size === 1) { bouge = 0; vitesse = trajet = null; elan = []; const p = ici(e), n = sous(...p); clearTimeout(appui);
+      // À la souris, un élément se glisse directement ; au doigt, il faut rester appuyé dessus (ou « Déplacer »), sinon la carte défile
+      if (n && (atelier || e.pointerType === "mouse" && !e.button)) saisir(n, ...p);
+      else if (n && e.pointerType !== "mouse") appui = setTimeout(() => { if (doigts.size === 1 && bouge < 8 && noeuds.includes(n)) { saisir(n, ...p); prise.appui = true; navigator.vibrate?.(15); } }, 450);
+    } else { clearTimeout(appui); lacher(false); } pince = 0; });
+  o.addEventListener("contextmenu", (e) => { if (doigts.size || prise) e.preventDefault(); });
+  o.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && !e.buttons && etat) o.style.cursor = sous(...ici(e)) ? "move" : ""; });
   o.addEventListener("pointermove", (e) => {
     const av = doigts.get(e.pointerId); if (!av || !etat) return;
     const [x, y] = ici(e); doigts.set(e.pointerId, [x, y]); bouge += Math.hypot(x - av[0], y - av[1]);
@@ -687,15 +698,16 @@
     cam.x += (x - av[0]) / 2; cam.y += (y - av[1]) / 2; elan = []; if (pince) zoom(d / pince, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); pince = d; bouge = 99;
   });
   const fin = (e) => {
-    if (!doigts.delete(e.pointerId)) return; pince = 0;
-    if (prise) return lacher(e.type === "pointerup");
+    if (!doigts.delete(e.pointerId)) return; pince = 0; clearTimeout(appui);
+    const n = etat && sous(...ici(e));      // avant de lâcher : la carte se reconstruit, les éléments n'ont plus de place à l'écran jusqu'au prochain dessin
+    if (prise) { const clic = !prise.bouge && !prise.appui && !atelier; lacher(e.type === "pointerup"); if (!clic) return; }
     const p = elan.find((q) => e.timeStamp - q[0] < 90), q = elan.at(-1);
     if (e.type === "pointerup" && !doigts.size && p && q[0] - p[0] > 15 && !calme.matches) vitesse = { x: ((q[1] - p[1]) / (q[0] - p[0])) * 1000, y: ((q[2] - p[2]) / (q[0] - p[0])) * 1000 };
     if (e.type !== "pointerup" || bouge > 6 || doigts.size || !etat) return;
     const [x, y] = ici(e), t = performance.now();
     if (t - dernier.t < 320 && Math.hypot(x - dernier.x, y - dernier.y) < 30) { clearTimeout(attente); dernier.t = 0; zoom(cam.s > (grande ? LISIBLE : cam.base) * 1.4 ? (grande ? LISIBLE : cam.base) / cam.s : grande && cam.s < LISIBLE * 0.9 ? LISIBLE / cam.s : 1.8, x, y); return; }
     dernier = { t, x, y };
-    const n = sous(x, y); if (atelier) return;
+    if (atelier) return;
     clearTimeout(attente); attente = setTimeout(() => choisir(n ? n.id : null), 180);
   };
   o.addEventListener("pointerup", fin); o.addEventListener("pointercancel", fin);
@@ -714,7 +726,7 @@
   addEventListener("keydown", (e) => { if (e.key === "Escape") { if (atelier) modeDeplacer(false); else if (!$("liste").hidden) { ouvrirListe(false); $("b-liste").focus(); } else if (etat) choisir(null); } });
   $("b-liste").onclick = () => ouvrirListe($("liste").hidden);
   $("b-fermer").onclick = () => choisir(null);
-  $("b-vue").onclick = () => { if (etat) { cadrer(); choisir(null); } };
+  $("b-vue").onclick = () => { if (etat) { construire(true); cadrer(); choisir(null); } };
   $("cherche").oninput = () => etat && liste();
 
   document.body.classList.toggle("integre", /[?&]integre\b/.test(location.search));      // affichée dans une appli qui a déjà son titre
