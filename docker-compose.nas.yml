@@ -1,0 +1,47 @@
+# Installation la plus simple : Container Manager › Projet › Créer, nom « reseau », dossier /volume1/docker/reseau,
+# « Créer un fichier docker-compose.yml », coller ce texte, remplir les deux codes, Terminé.
+# Le conteneur prend le programme sur GitHub à chaque démarrage : le redémarrer le met à jour. GitHub injoignable : il garde
+# la dernière copie. Noms et icônes à soi (facultatif) : déposer config.json dans /volume1/docker/reseau.
+services:
+  reseau:
+    image: python:3.12-alpine
+    container_name: reseau
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]      # lire config.json quels que soient ses droits sur le NAS
+    environment:
+      # Deux codes différents, 24 lettres et chiffres au moins, entre les guillemets
+      CARTE_CODE: ""      # la carte lit allinone : le même dans allinone, Administration › Carte du réseau
+      CODE_ACCES: ""      # ouvrir la carte : à saisir aussi dans allinone, pour qu'il l'affiche
+      MAISON_URL: http://127.0.0.1:8080
+      PORT: "18120"
+      CONFIG: /reglages/config.json
+      TZ: Europe/Paris
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ./:/reglages:ro
+      - programme:/programme
+    command:
+      - python
+      - -c
+      - |
+        import io, os, shutil, tarfile, urllib.request
+        base = "/programme"
+        neuf, bon = base + "/neuf", base + "/bon"
+        try:
+            octets = urllib.request.urlopen("https://codeload.github.com/xhumeau-sudo/Reseau/tar.gz/HEAD", timeout=30).read()
+            shutil.rmtree(neuf, ignore_errors=True)
+            tarfile.open(fileobj=io.BytesIO(octets)).extractall(neuf, filter="data")
+            dossier = os.path.join(neuf, os.listdir(neuf)[0])
+            assert os.path.exists(dossier + "/serveur/__main__.py")
+            shutil.rmtree(bon, ignore_errors=True)
+            os.rename(dossier, bon)
+            print("Programme à jour")
+        except Exception as e:
+            print("Mise à jour impossible, dernière copie gardée :", e)
+        os.chdir(bon)
+        os.execvp("python", ["python", "-m", "serveur"])
+
+volumes:
+  programme:

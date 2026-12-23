@@ -5,7 +5,15 @@ ses disques et ses services, et les débits qui circulent. Un petit serveur Pyth
 
 Voir la carte sans rien brancher : ouvrir le fichier `web/index.html?exemple` dans un navigateur, ou `/?exemple` sur le serveur (appareils et chiffres inventés, signalés comme tels).
 
-## Installer sur le NAS (Container Manager)
+## Installer sur le NAS, le plus simple
+
+1. Container Manager › Projet › Créer : nom `reseau`, dossier `/volume1/docker/reseau`, « Créer un fichier docker-compose.yml ».
+2. Coller [docker-compose.nas.yml](docker-compose.nas.yml) et remplir les deux codes entre les guillemets.
+3. Terminer. La carte est sur `http://<NAS>:18120`. Redémarrer le conteneur la met à jour.
+
+Facultatif : déposer son `config.json` (noms et icônes) dans `/volume1/docker/reseau`, puis redémarrer le conteneur.
+
+## Installer en construisant l'image soi-même
 
 1. Dans allinone, Administration › Carte du réseau : choisir un code de 24 caractères au moins.
 2. Copier ce projet dans un dossier du NAS, par exemple `/volume1/docker/reseau`.
