@@ -18,6 +18,7 @@ class Reglages:
         self.code_acces = e.get("CODE_ACCES", "").strip()
         self.maison_url = e.get("MAISON_URL") or "http://127.0.0.1:8080"
         self.code_carte = e.get("CARTE_CODE", "").strip()
+        self.donnees = e.get("DONNEES") or "donnees"
         self.intervalle = min(30.0, max(1.0, float(e.get("INTERVALLE") or 2)))
         c = self._config(fichier or Path(e.get("CONFIG") or "config/config.json"))
         self.titre = c.get("titre") or "Réseau en direct"

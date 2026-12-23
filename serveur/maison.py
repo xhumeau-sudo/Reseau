@@ -7,24 +7,32 @@ import datetime as dt
 import hashlib
 import json
 import re
+import unicodedata
 import urllib.error
 import urllib.request
 
 FORMAT = 1
 ICONES = {"lampe": "ampoule", "decodeur_tv": "decodeur", "tv": "tele", "routeur": "livebox", "passerelle": "maison",
           "ordinateur": "ordinateur", "inconnu": "appareil"}
-ICONES_SERVICES = {"jellyfin": "jellyfin", "seerr": "oeil", "uptime kuma": "surveillance", "searxng": "recherche",
-                   "passerelle eufy": "camera", "homeassistant": "homeassistant"}
+ICONES_SERVICES = {"jellyfin": "jellyfin", "seerr": "oeil", "uptime kuma": "uptimekuma", "searxng": "searxng",
+                   "passerelle eufy": "camera", "homeassistant": "homeassistant", "radarr": "radarr", "sonarr": "sonarr",
+                   "prowlarr": "recherche", "reseau": "switch"}
+# Conteneur dont le nom ne dit pas quel service d'allinone il fait tourner
+CONTENEURS = {"domotique": "allinone", "eufy-security-ws": "passerelle eufy"}
 # Mesures montrées dans la fiche : clé d'allinone → (libellé, écriture)
 OUI_NON = {True: "oui", False: "non"}
 MESURES = {
     "allumee": ("Allumé", OUI_NON.get), "luminosite_pct": ("Luminosité", lambda v: f"{v} %"),
     "puissance_w": ("Puissance", lambda v: f"{_fr(v)} W"), "puissance_va": ("Puissance", lambda v: f"{_fr(v)} VA"),
     "etat": ("État", str), "batterie_pct": ("Batterie", lambda v: f"{v} %"), "bac_plein": ("Bac plein", OUI_NON.get),
+    "surveillance": ("Surveillance", {"off": "désactivée", "disarmed": "désactivée", "away": "absence", "home": "maison", "schedule": "programmée",
+                                      "mixed": "différente selon les caméras"}.get),
     "chaine": ("Chaîne", str), "lecture": ("Lecture", {True: "en cours", False: "arrêtée"}.get),
     "volume_pct": ("Volume", lambda v: f"{v} %"), "activee": ("Activée", OUI_NON.get),
 }
+SIGNAL = ((-55, "excellent"), (-67, "bon"), (-75, "moyen"), (float("-inf"), "faible"))
 # Sources dont l'absence se voit sur la carte
+RELEVES = ("compteurs", "equipements", "livebox")
 ESSENTIELLES = ("compteurs", "equipements", "livebox", "internet", "nas_charge", "services")
 
 
@@ -90,16 +98,55 @@ def identifiant(texte: str) -> str:
     return texte if texte == "livebox" else hashlib.sha256(texte.encode()).hexdigest()[:10]
 
 
-def _infos(a: dict) -> list:
+def _infos(a: dict, vitesses: dict) -> list:
     out = [["Pièce", a["piece"]]] if a.get("piece") else []
     for cle, (nom, ecrire) in MESURES.items():
         v = _v(a["mesures"].get(cle)) if isinstance(a["mesures"].get(cle), dict) else None
         if v is not None:
             out.append([nom, ecrire(v)])
+    if _v(a.get("en_ligne_allinone")) is False and _v(a.get("connecte")):
+        out.append(["Réponse à All-in-One", "aucune"])
     signal = _v(a["lien"].get("signal_dbm"))
     if signal is not None:
-        out.append(["Signal Wi-Fi", f"{signal} dBm"])
+        out.append(["Signal Wi-Fi", f"{next(mot for seuil, mot in SIGNAL if signal >= seuil)} ({signal} dBm)"])
+    vitesse = vitesses.get(a["lien"].get("port")) if a["lien"].get("type") == "cable" else None
+    if vitesse:
+        out.append(["Vitesse de la prise", f"{_fr(vitesse / 1000)} Gb/s" if vitesse >= 1000 else f"{vitesse} Mb/s"])
     return out
+
+
+def _octets_cumules(liste: list[dict]) -> tuple:
+    """Compteurs cumulés ajoutés ; inconnus si l'un d'eux manque (la somme ferait un faux saut)."""
+    paires = [(_v((x.get("octets") or {}).get("descendants")), _v((x.get("octets") or {}).get("montants"))) for x in liste]
+    if not paires or any(None in p for p in paires):
+        return None, None
+    return sum(d for d, _ in paires), sum(u for _, u in paires)
+
+
+def _mesure(liste: list[dict], actif=True, suivi=False, source="compteur", releves=None) -> dict:
+    d, u = _octets_cumules(liste)
+    debits = _somme(liste)
+    return {"actif": bool(actif), "suivi": suivi, "d": d, "u": u, "source": source, "down": debits["down"], "up": debits["up"], "releves": releves}
+
+
+def _releves(debit: dict):
+    """Relevés de la box pour un appareil sans compteur, si allinone les donne : [heure, octets descendus, octets montés]."""
+    r = debit.get("releves")
+    return [[t, d, u] for h, d, u in r if (t := _ts(h)) and None not in (d, u)] if isinstance(r, list) else None
+
+
+def _stables(c: dict) -> dict:
+    """L'identifiant d'allinone change quand il reconnaît un appareil ; l'adresse MAC, non. Elle le remplace partout où il sert."""
+    nouveaux, pris = {}, set()
+    for a in c["appareils"]:
+        mac = str(a.get("mac") or "").upper()
+        if mac and "mac:" + mac not in pris:
+            nouveaux[a["id"]] = "mac:" + mac
+            pris.add("mac:" + mac)
+    def neuf(i):
+        return nouveaux.get(i, i)
+    return {**c, "nas": {**c["nas"], "id": neuf(c["nas"]["id"])},
+            "appareils": [{**a, "id": neuf(a["id"]), "parent": neuf(a["parent"]) if a.get("parent") else a.get("parent")} for a in c["appareils"]]}
 
 
 def _valeur(a: dict) -> str:
@@ -115,7 +162,7 @@ def _lien(a: dict) -> str:
     return t if t in ("cable", "radio") else "autre"
 
 
-def _appareil(a: dict, noms: dict, ports: dict) -> dict:
+def _appareil(a: dict, noms: dict, ports: dict, vitesses: dict) -> dict:
     perso = next((noms[k] for k in (a.get("mac"), a.get("ip"), a.get("nom")) if k and k in noms), {})
     nom, typ = a.get("nom") or a.get("ip") or "Appareil", a.get("type") or "inconnu"
     if typ == "telephone" and re.search(r"\btab\b|ipad", nom, re.I):
@@ -126,7 +173,7 @@ def _appareil(a: dict, noms: dict, ports: dict) -> dict:
             "bande": {"wifi_2_4": "2,4 GHz", "wifi_5": "5 GHz", "wifi_6": "6 GHz"}.get(a["lien"].get("type"), ""),
             "actif": bool(_v(a.get("connecte"))), "vu": a.get("derniere_connexion") or "",
             "parent": identifiant(a["parent"]) if a.get("parent") else "livebox", "suppose": a.get("parent_statut") != "confirme",
-            "deduit": suppose, "infos": _infos(a), "valeur": _valeur(a), "releve_lent": a["debit"].get("source") == "releves_livebox",
+            "deduit": suppose, "infos": _infos(a, vitesses), "valeur": _valeur(a), "allume": _v(a["mesures"].get("allumee")), "releve_lent": a["debit"].get("source") == "releves_livebox",
             **(ports.get(a["lien"].get("port"), _debit({})) if suppose else _debit(a["debit"])),
             "masquer": bool(perso.get("masquer"))}
 
@@ -151,36 +198,69 @@ def _volets(bruts: list[dict]) -> list[dict]:
     return out
 
 
+def _cartes(n: dict) -> list[dict]:
+    """Cartes réseau du NAS ; Tailscale passe déjà par l'une d'elles."""
+    return [x for x in n["reseau"] if not x["interface"].startswith("tailscale")]
+
+
+def _installes(n: dict) -> list[dict]:
+    """Tout ce qui est installé sur le NAS : les services d'allinone, puis les conteneurs qu'aucun d'eux ne représente.
+    Un conteneur annexe (« appli-updater » à côté de « appli ») est dit dans la fiche du principal."""
+    def cle(nom):
+        return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", nom).casefold())
+    out = [{"nom": s["nom"], "port": s["port"], "ok": _v(s["en_marche"]), "conteneurs": []} for s in n["services"]]
+    par = {cle(s["nom"]): s for s in out}
+    chefs = {}
+    for c in sorted(n.get("conteneurs") or [], key=lambda c: (len(c["nom"]), c["nom"])):
+        nom, marche = c["nom"], _v(c["en_marche"])
+        chef = next((chefs[p] for p in chefs if nom.startswith((p + "-", p + "_"))), None) or par.get(cle(CONTENEURS.get(nom, nom)))
+        if chef is None:
+            chef = {"nom": re.sub(r"[-_]+", " ", nom)[:60].capitalize(), "port": None, "ok": marche, "conteneurs": []}
+            out.append(chef)
+        chef["conteneurs"].append([nom, "état inconnu" if marche is None else "en marche" if marche else "arrêté"])
+        chefs.setdefault(nom, chef)
+    return out[:len(n["services"])] + sorted(out[len(n["services"]):], key=lambda s: s["nom"])
+
+
 def _nas(n: dict, moi: dict | None, reglages) -> dict | None:
     if not (moi or n.get("modele") or n.get("services")):
         return None
-    infos = [[nom, f"{v} {unite}"] for nom, unite, v in (
+    infos = [["Modèle", n["modele"]]] if n.get("modele") else []
+    infos += [[nom, f"{v} {unite}"] for nom, unite, v in (
         ("Processeur", "%", _v(n["processeur_pct"])), ("Mémoire", "%", _v(n["memoire_pct"])),
         ("Température", "°C", _v(n["temperature_c"]))) if v is not None]
     for vol in n["volumes"]:
         t, u = _v(vol["total_octets"]), _v(vol["utilise_octets"])
         if t and u is not None:
-            infos.append([vol["nom"], f"rempli à {round(100 * u / t)} %"])
+            infos.append([vol["nom"], f"rempli à {round(100 * u / t)} %, {_fr(round((t - u) / 1e12, 1))} To libres" if t - u >= 1e12 else
+                          f"rempli à {round(100 * u / t)} %, {round((t - u) / 1e9)} Go libres"])
+        etat = _v(vol.get("etat"))
+        if etat and etat != "normal":
+            infos.append([f"État de {vol['nom']}", etat])
+    conteneurs = [_v(x["en_marche"]) for x in n.get("conteneurs") or []]
+    if conteneurs:
+        infos.append(["Conteneurs", f"{sum(1 for x in conteneurs if x)} en marche sur {len(conteneurs)}"])
     services = []
-    for s in n["services"]:
+    for s in _installes(n):
         perso = reglages.services.get(s["nom"], {})
         if not perso.get("masquer"):
-            services.append({"nom": perso.get("nom") or s["nom"], "port": s["port"], "ok": _v(s["en_marche"]),
-                             "icone": perso.get("icone") or ICONES_SERVICES.get(s["nom"].lower(), "serveur")})
+            services.append({**s, "nom": perso.get("nom") or s["nom"], "icone": perso.get("icone") or ICONES_SERVICES.get(s["nom"].lower(), "serveur")})
     disques = [{"id": d["id"], "nom": d["nom"], "lecture": _v(d["lecture_octets_s"]), "ecriture": _v(d["ecriture_octets_s"]),
-                "infos": [["État", {"normal": "bon"}.get(v, v)] for v in [_v(d["etat"])] if v]
+                "infos": ([["Modèle", d["modele"]]] if d.get("modele") else []) + [["État", {"normal": "bon"}.get(v, v)] for v in [_v(d["etat"])] if v]
                 + [["Température", f"{t} °C"] for t in [_v(d["temperature_c"])] if t is not None]}
                for d in sorted(n["disques"], key=lambda d: d["nom"] or "")]
     return {"id": (moi or {}).get("id", "nas"), "nom": reglages.nas_nom or (moi or {}).get("nom") or n.get("modele") or "NAS",
             "ip": (moi or {}).get("ip", ""), "parent": (moi or {}).get("parent", "livebox"), "suppose": (moi or {}).get("suppose", True),
-            **_somme(n["reseau"]), "infos": infos, "disques": disques, "services": services}
+            **_somme(_cartes(n)), "infos": infos, "disques": disques, "services": services}
 
 
 def traduire(c: dict, reglages) -> dict:
-    ports = {i["id"]: _debit(i) for i in c["livebox"]["interfaces"]}
+    c = _stables(c)
+    prises = {i["id"]: i for i in c["livebox"]["interfaces"]}
+    ports, vitesses = {k: _debit(i) for k, i in prises.items()}, {k: v for k, i in prises.items() if (v := _v(i.get("lien_mbps")))}
     volets = [a for a in c["appareils"] if a["type"] == "volet" and a["lien"].get("type") == "radio" and a.get("parent")]
     bruts = [a for a in c["appareils"] if a not in volets]
-    appareils = [_appareil(a, reglages.appareils, ports) for a in bruts] + _volets(volets)
+    appareils = [_appareil(a, reglages.appareils, ports, vitesses) for a in bruts] + _volets(volets)
     actifs_derriere = {a["parent"] for a in appareils if a["actif"]}
     for a in appareils:                       # un switch supposé ne se voit que par ce qui est branché derrière
         if a["deduit"] and a["genre"] == "switch":
@@ -191,9 +271,22 @@ def traduire(c: dict, reglages) -> dict:
         appareils.remove(moi)
     sources = c["sources"]
     net = c["internet"]
+    wifis = [i for i in c["livebox"]["interfaces"] if i["type"].startswith("wifi")]
+    actifs = {a["id"]: a["actif"] for a in appareils}
+    mesures = {identifiant(a["id"]): _mesure([a["debit"]] if not a["id"].startswith("suppose:") else [prises.get(a["lien"].get("port")) or {}],
+                                             actifs.get(identifiant(a["id"]), _v(a.get("connecte"))), a["id"].startswith("mac:"),
+                                             a["debit"].get("source") or "", _releves(a["debit"]))
+               for a in bruts if a["lien"].get("type")}
+    mesures.update(internet=_mesure([net], _v(net["connecte"])), wifi=_mesure(wifis))
+    if nas:
+        nas["histoire"] = identifiant(c["nas"]["id"])
+        mesures[nas["histoire"]] = _mesure(_cartes(c["nas"]), True, c["nas"]["id"].startswith("mac:"))
+    if not all(sources[n]["a_jour"] for n in RELEVES if n in sources):       # réponse incomplète : pas de passage dans l'historique
+        mesures = {}
     return {"pret": True, "titre": reglages.titre, "intervalle": reglages.intervalle, "heure": _ts(c["genere_a"]),
             "debits_a": _ts((sources.get("compteurs") or {}).get("derniere")),
             "erreurs": [f"Pas de mesure récente : {s['quoi']}" for n, s in sources.items() if n in ESSENTIELLES and not s["a_jour"]],
-            "internet": {"enligne": _v(net["connecte"]), "latence": _v(net["ping_ms"]), "modele": c["livebox"].get("modele") or "Livebox", **_debit(net)},
-            "wifi": _somme([i for i in c["livebox"]["interfaces"] if i["type"].startswith("wifi")]),
+            "internet": {"enligne": _v(net["connecte"]), "latence": _v(net["ping_ms"]), "modele": c["livebox"].get("modele") or "Livebox",
+                         "marche_s": _v(c["livebox"].get("en_marche_depuis_s")), "lien": _v(net.get("type_lien")) or "", **_debit(net)},
+            "wifi": _somme(wifis), "mesures": mesures,
             "nas": nas, "appareils": sorted((a for a in appareils if not a.pop("masquer")), key=lambda a: (a["nom"].casefold(), a["id"]))}

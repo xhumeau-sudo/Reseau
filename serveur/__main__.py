@@ -1,4 +1,5 @@
-"""Serveur de la carte : la page (web/) et son état (/api/etat). Bibliothèque standard de Python seulement."""
+"""Serveur de la carte : la page (web/) et ses données (/api/…). Bibliothèque standard de Python seulement."""
+import base64
 import hmac
 import json
 import logging
@@ -9,25 +10,29 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
+from .histoire import Histoire, suivre
 from .reglages import Reglages
 from .releve import Releve
 
 CODE_MIN = 8           # longueur minimale de CODE_ACCES ; plus court ou absent : la carte reste fermée
 ESSAIS, PAUSE = 10, 300   # codes faux différents acceptés par adresse, puis attente en secondes
 PORTAIL_MIN = 24         # longueur minimale de CARTE_CODE, que le portail (HomeAdmin, allinone) envoie pour afficher la page
-VEILLE, DEFI = 1800, 120 # secondes : accès du portail oublié sans nouvelle lecture ; durée de vie d'un défi
+SESSION, DEFI = 1800, 120   # secondes : le code reste valable 30 minutes après sa saisie, partout ; durée de vie d'un défi
 WEB = Path(__file__).resolve().parent.parent / "web"
 ENTREE = (WEB / "entree.html").read_text(encoding="utf-8")
 COOKIE = "carte_acces"
-DUREE = 400 * 86400    # la plus longue durée que Chrome accepte, relancée à chaque ouverture
 # Rien de la maison dedans : l'écran de saisie et l'icône de l'écran d'accueil en ont besoin avant le code
 PUBLICS = {"/manifest.webmanifest", "/icone-192.png", "/icone-512.png"}
 
 
+def _texte(b64: str) -> str:
+    """Identifiant reçu dans une adresse : base64 d'URL, que les relais des portails laissent passer."""
+    return base64.b64decode(b64 + "=" * (-len(b64) % 4), altchars=b"-_", validate=True).decode()
+
+
 def fabrique(releve, code: str, portail: str = ""):
     ferme = len(code) < CODE_MIN
-    # Le cookie ne contient pas le code ; changer le code le rend sans valeur
-    jeton = hmac.new(code.encode(), b"carte-reseau", "sha256").hexdigest()
+    sel = secrets.token_bytes(16)
 
     def egal(a: str, b: str) -> bool:
         return not ferme and hmac.compare_digest(a.encode("utf-8", "replace"), b.encode())
@@ -46,10 +51,7 @@ def fabrique(releve, code: str, portail: str = ""):
 
     def vivant(jeton: str) -> bool:
         with verrou:
-            if acces.get(jeton, 0) < time.monotonic():
-                return False
-            acces[jeton] = time.monotonic() + VEILLE
-            return True
+            return not ferme and acces.get(jeton, 0) >= time.monotonic()
 
     def essai(adresse: str, propose: str, attendu: str = code):
         """True : bon code ; False : code faux ; None : trop de codes faux, il faut attendre (même avec le bon)."""
@@ -64,7 +66,7 @@ def fabrique(releve, code: str, portail: str = ""):
             if egal(propose, attendu):
                 return True
             if propose and not ferme:       # le même code faux répété (appli mal réglée) ne compte qu'une fois
-                faux.setdefault(adresse, {})[hmac.new(jeton.encode(), propose.encode("utf-8", "replace"), "sha256").digest()] = time.monotonic()
+                faux.setdefault(adresse, {})[hmac.new(sel, propose.encode("utf-8", "replace"), "sha256").digest()] = time.monotonic()
             return False
 
     class Page(SimpleHTTPRequestHandler):
@@ -93,24 +95,43 @@ def fabrique(releve, code: str, portail: str = ""):
         def _api_portail(self, chemin: str):
             """La page ne renvoie jamais le code : elle prouve qu'elle le connaît en signant un défi à usage unique."""
             quoi, _, reste = chemin.removeprefix("/api/").partition("/")
+            session, _, suite = reste.partition("/")
             if quoi == "defi":
                 return self._json({"defi": donner(defis, DEFI)})
-            if quoi == "etat" and vivant(reste):
-                return self._json(releve.etat())
+            if quoi != "ouvrir" and vivant(session):
+                return self._donnees(quoi, suite, True)
             if quoi == "ouvrir":
                 defi, _, preuve = reste.partition("/")
                 with verrou:
                     bon = defis.pop(defi, 0) >= time.monotonic()
                 r = essai("portail", preuve, hmac.new(code.encode(), defi.encode(), "sha256").hexdigest()) if bon else False
                 if r:
-                    return self._json({"jeton": donner(acces, VEILLE)})
+                    return self._json({"jeton": donner(acces, SESSION)})
                 if r is None:
                     return self._envoie(429, "Trop d'essais avec un code faux. Attends 5 minutes et recommence.", "text/plain")
             return self._envoie(403, "Code d'accès de la carte à saisir.", "text/plain")
 
+        def _donnees(self, quoi: str, suite: str, ecrire: bool):
+            """Lectures, et les choix faits sur la carte. Tout passe en GET : les relais des portails ne laissent passer que ça."""
+            histoire, args = releve.histoire, suite.split("/") if suite else []
+            try:
+                if quoi == "etat" and not args:
+                    return self._json(releve.etat())
+                if histoire and quoi == "historique" and len(args) == 1:
+                    return self._json(histoire.details(_texte(args[0])))
+                choix = histoire and {("place", 3): lambda i, x, y: histoire.placer(_texte(i), int(x), int(y)), ("ranger", 0): histoire.ranger,
+                                      ("connu", 1): lambda i: histoire.reconnaitre(_texte(i))}.get((quoi, len(args)))
+                if choix and not ecrire:
+                    return self._envoie(403, "Demande refusée.", "text/plain")
+                if choix:
+                    return self._json({"ok": True}) if choix(*args) else self._envoie(400, "Choix refusé.", "text/plain")
+            except ValueError:
+                return self._envoie(400, "Demande mal formée.", "text/plain")
+            return self._envoie(404, "Adresse inconnue.", "text/plain")
+
         def _reconnu(self) -> bool:
             cookies = (c.strip().partition("=") for c in self.headers.get("Cookie", "").split(";"))
-            return any(n == COOKIE and egal(v, jeton) for n, _, v in cookies)
+            return any(n == COOKIE and vivant(v) for n, _, v in cookies)
 
         def _refuse(self, faux=False):
             texte = (f"Carte fermée : CODE_ACCES est absent ou fait moins de {CODE_MIN} caractères." if ferme
@@ -125,7 +146,7 @@ def fabrique(releve, code: str, portail: str = ""):
 
         def _cookie(self) -> str:
             sur = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
-            return f"{COOKIE}={jeton}; Path=/; Max-Age={DUREE}; HttpOnly; SameSite=Lax{sur}"
+            return f"{COOKIE}={donner(acces, SESSION)}; Path=/; Max-Age={SESSION}; HttpOnly; SameSite=Lax{sur}"
 
         def do_GET(self):
             chemin = self.path.split("?")[0]
@@ -139,7 +160,9 @@ def fabrique(releve, code: str, portail: str = ""):
                 return self._refuse()
             if chemin == "/entrer":
                 return self._envoie(303, "", "text/plain", {"Location": "./"})
-            return self._json(releve.etat()) if chemin == "/api/etat" else super().do_GET()
+            if chemin.startswith("/api/"):         # un autre site ne peut pas ajouter cet en-tête : lui ne change rien
+                return self._donnees(*chemin.removeprefix("/api/").partition("/")[::2], self.headers.get("X-Carte") == "1")
+            return super().do_GET()
 
         def do_HEAD(self):
             if self.path.split("?")[0] in PUBLICS or self._portail() or self._autorise():
@@ -171,13 +194,6 @@ def fabrique(releve, code: str, portail: str = ""):
         def _json(self, d):
             self._envoie(200, json.dumps(d, ensure_ascii=False), "application/json")
 
-        def send_response(self, statut, message=None):
-            super().send_response(statut, message)
-            # Chaque ouverture prolonge l'accès d'un appareil. Jamais de cookie en réponse à un programme : allinone, qui
-            # affiche la carte dans son appli, le transmettrait au navigateur.
-            if statut == 200 and self.command == "GET" and self.path.split("?")[0] == "/" and self._reconnu():
-                self.send_header("Set-Cookie", self._cookie())
-
         def end_headers(self):
             self.send_header("Cache-Control", "no-cache")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -192,7 +208,9 @@ def fabrique(releve, code: str, portail: str = ""):
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     r = Reglages()
-    releve = Releve(r)
+    histoire = Histoire(r.donnees)
+    releve = Releve(r, histoire=histoire)
+    threading.Thread(target=suivre, args=(releve, histoire), daemon=True).start()
     if len(r.code_acces) < CODE_MIN:
         logging.error("Carte fermée : CODE_ACCES doit faire au moins %s caractères", CODE_MIN)
     logging.info("Carte du réseau : http://<adresse du NAS>:%s", r.port)

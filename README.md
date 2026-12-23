@@ -34,18 +34,30 @@ D'allinone seulement, par `GET /api/network/map` (format 1). `serveur/maison.py`
 - Trait en tirets longs : branchement supposé (par exemple un switch que la box ne voit pas).
 - Les volets en radio, sans adresse ni débit, tiennent en une case ; sa fiche les donne un par un.
 - Le débit d'un service du NAS n'est pas connu : la carte dit seulement s'il est en marche.
-- Personne ne regarde la carte : allinone n'est plus interrogé.
+- Sur le NAS : les services d'allinone, puis tous les conteneurs qu'aucun d'eux ne représente. Les conteneurs annexes
+  (`appli-updater`…) sont dans la fiche du principal.
+- Personne ne regarde la carte : allinone n'est interrogé que toutes les 5 minutes, pour l'historique.
+
+## Historique
+
+Toutes les 5 minutes, la carte note ce qui a circulé et qui est là (`serveur/histoire.py`, un petit fichier SQLite dans le
+dossier `DONNEES`, gardé d'une mise à jour à l'autre). Points gardés 2 jours, totaux par jour gardés 400 jours.
+
+- Appareil avec un compteur (Wi-Fi de la box, NAS, Internet) : total exact, à un redémarrage du compteur près.
+- Appareil en câble ou derrière un répéteur : total estimé sur des relevés de 30 s, écrit avec « ≈ ».
+- Un passage manqué laisse un trou ; il n'est jamais comblé ni compté comme une absence.
+- Un appareil jamais vu est signalé sur la carte jusqu'à « Je le connais ». Les appareils présents au premier passage sont connus.
 
 ## Code d'accès de la carte
 
 `CODE_ACCES` (8 caractères au moins) est obligatoire : absent ou trop court, la carte reste fermée et le dit.
 
-- Téléphone ou ordinateur : un écran demande le code une fois, puis l'appareil est reconnu par un cookie qui ne contient pas le code.
+- Téléphone ou ordinateur : un écran demande le code, valable 30 minutes. Le cookie ne contient pas le code.
 - Autre programme : en-tête `Authorization: Bearer <code>`, par exemple sur `/api/etat`.
 - Sans le bon code : réponse 401, ni page ni données. Répondent sans code : `/sante` (« ok »), l'écran de saisie, le nom et
   l'icône de l'appli.
 - Dans un portail (HomeAdmin, allinone) : le portail garde `CARTE_CODE` et l'envoie en `Authorization: Bearer`. La carte
-  s'affiche alors, mais demande `CODE_ACCES` à chaque ouverture avant de donner la moindre donnée. La page ne l'envoie pas :
+  s'affiche alors, mais demande `CODE_ACCES`, valable 30 minutes, avant de donner la moindre donnée. La page ne l'envoie pas :
   elle signe un défi (`web/preuve.js`).
 - Dix codes faux différents depuis la même adresse : réponse 429 pendant 5 minutes.
 - Changer le code déconnecte tous les appareils : modifier `.env`, puis recréer le conteneur (Container Manager › Projet › Arrêter, puis Construire).
@@ -60,7 +72,7 @@ Son serveur va chercher chaque fichier sur `http://127.0.0.1:18120/…` avec `Au
 voit jamais le code, et la carte n'a pas besoin d'être ouverte ailleurs que sur le NAS.
 
 - L'adresse du cadre finit par `/` (avant le `?`) : toutes les adresses de la page sont relatives.
-- Lecture seule : `GET` suffit. `/api/etat` est demandé toutes les 2 secondes tant que la carte est visible.
+- `GET` suffit, aussi pour les choix faits sur la carte (`/api/connu/…`). `/api/etat` est demandé toutes les 2 secondes tant que la carte est visible.
 - `?integre` enlève le titre, que l'appli affiche déjà.
 
 ## Sur le téléphone (Android)

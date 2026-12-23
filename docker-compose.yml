@@ -10,3 +10,6 @@ services:
       - TZ=Europe/Paris
     volumes:
       - ./config:/app/config:ro
+      - donnees:/donnees
+volumes:
+  donnees:

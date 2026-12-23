@@ -1,3 +1,4 @@
+import datetime as dt
 import hmac
 import http.client
 import json
@@ -8,10 +9,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
-from serveur import maison
-from serveur.__main__ import ESSAIS, PAUSE, VEILLE, fabrique
+from serveur import histoire, maison
+from serveur.__main__ import ESSAIS, PAUSE, SESSION, fabrique
+from serveur.histoire import Histoire
 from serveur.reglages import Reglages
 from serveur.releve import Releve
 
@@ -104,7 +106,7 @@ class TraductionTest(unittest.TestCase):
         n = self.e["nas"]
         self.assertNotIn("Mon NAS", self.a)
         self.assertEqual((n["nom"], n["down"], n["up"], n["parent"]), ("Mon NAS", 2, 1, self.a["Switch"]["id"]))
-        self.assertEqual(n["infos"], [["Processeur", "5 %"], ["Température", "30 °C"], ["Volume 1", "rempli à 25 %"]])
+        self.assertEqual(n["infos"], [["Modèle", "DS"], ["Processeur", "5 %"], ["Température", "30 °C"], ["Volume 1", "rempli à 25 %, 0 Go libres"]])
         self.assertEqual((n["disques"][0]["lecture"], n["disques"][0]["ecriture"]), (10, None))
         self.assertEqual([(s["nom"], s["ok"]) for s in n["services"]], [("Jellyfin", True), ("Autre", False)])
 
@@ -129,6 +131,134 @@ class TraductionTest(unittest.TestCase):
         c = carte(appareils=[])
         c["nas"].update(modele=None, services=[])
         self.assertIsNone(maison.traduire(c, reglages())["nas"])
+
+
+class InstallesTest(unittest.TestCase):
+    def test_tout_ce_qui_est_installe_sur_le_nas(self):
+        """Un conteneur sans service connu d'allinone (Radarr…) a sa case ; un conteneur annexe est dans la fiche du principal."""
+        c = carte()
+        c["nas"]["services"].append({"nom": "Vidéos", "port": 3, "en_marche": m(True)})
+        c["nas"]["conteneurs"] = [{"nom": n, "en_marche": m(v)} for n, v in
+                                  (("radarr", True), ("jellyfin", True), ("autre-updater", True), ("autre", False), ("mon-outil", False), ("videos", True))]
+        e = maison.traduire(c, reglages())
+        s = {x["nom"]: x for x in e["nas"]["services"]}
+        self.assertEqual(list(s), ["Jellyfin", "Autre", "Vidéos", "Mon outil", "Radarr"])
+        self.assertEqual((s["Radarr"]["ok"], s["Radarr"]["port"], s["Radarr"]["icone"], s["Mon outil"]["ok"]), (True, None, "radarr", False))
+        self.assertEqual(s["Autre"]["conteneurs"], [["autre", "arrêté"], ["autre-updater", "en marche"]])
+        self.assertIn(["Conteneurs", "4 en marche sur 6"], e["nas"]["infos"])
+
+
+class HistoireTest(unittest.TestCase):
+    def setUp(self):
+        d = TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.d, self.t = d.name, dt.datetime(2026, 1, 5, 12).timestamp()
+        self.h = self.neuve()
+
+    def neuve(self):
+        h = Histoire(self.d, lambda: self.t)
+        self.addCleanup(h.bd.close)
+        return h
+
+    def passe(self, apres=300, **k):
+        self.t += apres
+        base = {"actif": True, "suivi": True, "d": None, "u": None, "source": "compteurs_wifi", "down": None, "up": None, "releves": None}
+        self.h.noter({i: {**base, **v} for i, v in k.items()})
+
+    def test_total_par_compteurs(self):
+        self.passe(tel={"d": 1000, "u": 100})
+        self.passe(tel={"d": 4000, "u": 150})
+        self.passe(tel={"d": 500, "u": 10})                      # compteur reparti de zéro : au moins ce qu'il a compté depuis
+        self.assertEqual(self.h.resume()["jour"], {"tel": [3500, 60]})
+        r = self.h.details("tel")
+        self.assertEqual([list(p[1:]) for p in r["points"]], [[300, 1, 3000, 50], [300, 1, 500, 10]])
+        self.assertEqual([list(j) for j in r["jours"]], [["2026-01-05", 3500, 60, 600, 0]])
+
+    def test_total_estime_sans_compteur(self):
+        for _ in range(2):
+            self.passe(pc={"down": 10, "up": 2, "source": "releves_livebox"})
+        self.assertEqual([list(j) for j in self.h.details("pc")["jours"]], [["2026-01-05", 3000, 600, 300, 1]])
+
+    def test_total_exact_avec_les_releves_de_la_box(self):
+        self.passe(pc={"releves": [[1, 5, 5], [2, 5, 5]], "down": 9})
+        self.passe(pc={"releves": [[2, 5, 5], [3, 100, 1], [4, 50, 1]], "down": 9})
+        self.assertEqual([list(j) for j in self.h.details("pc")["jours"]], [["2026-01-05", 150, 2, 300, 0]])
+
+    def test_absent_et_trou_ne_se_confondent_pas(self):
+        self.passe(tel={"d": 0, "u": 0})
+        self.passe(tel={"actif": False})
+        self.passe(3600, tel={"d": 9000, "u": 0})                # une heure sans passage : rien n'est inventé
+        self.passe(tel={"d": 9500, "u": 0})
+        r = self.h.details("tel")
+        self.assertEqual([list(p[1:]) for p in r["points"]], [[300, 0, None, None], [300, 1, 500, 0]])
+        self.assertEqual(r["jours"][0][3], 300)
+
+    def test_appareil_jamais_vu(self):
+        self.passe(a={}, b={"actif": False})
+        self.assertEqual(self.h.resume()["nouveaux"], {})        # premier passage : tout ce qui est là est connu
+        self.passe(a={}, b={}, c={}, internet={"suivi": False})
+        self.assertEqual(list(self.h.resume()["nouveaux"]), ["c"])
+        self.assertEqual(list(self.neuve().resume()["nouveaux"]), ["c"])
+        self.assertFalse(self.h.reconnaitre("a"))
+        self.assertTrue(self.h.reconnaitre("c"))
+        self.passe(c={})
+        self.assertEqual(self.neuve().resume()["nouveaux"], {})
+
+    def test_tout_survit_a_un_redemarrage(self):
+        self.passe(tel={"d": 0, "u": 0})
+        self.passe(tel={"d": 70, "u": 7})
+        self.assertTrue(self.h.placer("tel", -4, 9))
+        r = self.neuve().resume()
+        self.assertEqual((r["jour"], r["places"]), ({"tel": [70, 7]}, {"tel": [-4, 9]}))
+        self.t += 86400
+        self.assertEqual(self.h.resume()["jour"], {})
+
+    def test_la_memoire_reste_petite(self):
+        self.passe(tel={})
+        for _ in range(5):
+            self.passe(tel={})
+        self.passe(3 * 86400, tel={})
+        self.assertEqual(self.h.bd.execute("SELECT COUNT(*) FROM point").fetchone()[0], 0)
+
+    def test_dossier_interdit_la_carte_marche_quand_meme(self):
+        with self.assertLogs("reseau", "ERROR"):
+            h = Histoire("/dev/null/x")
+        h.noter({"a": {}})
+        self.assertEqual((h.resume()["memoire"], h.placer("a", 1, 1), h.details("a")["points"]), (False, False, []))
+
+    def test_un_passage_rate_n_arrete_rien(self):
+        tours, notes = [], []
+
+        class R:
+            def etat(self):
+                if len(tours) == 1:            # premier tour
+                    raise RuntimeError
+            def mesures(self):
+                return {}
+        class H:
+            def noter(self, x):
+                notes.append(x)
+        with self.assertLogs("reseau", "ERROR"):
+            histoire.suivre(R(), H(), lambda s: None, lambda: tours.append(1) or len(tours) <= 3)
+        self.assertEqual(len(notes), 2)
+
+    def test_identifiant_garde_quand_allinone_reconnait_l_appareil(self):
+        """« mac:… » devient « allinone:… » le jour où allinone pilote l'appareil : même appareil, même historique."""
+        avant, apres = carte(), carte()
+        for a in apres["appareils"]:
+            if a["nom"] in ("Prise", "Rep"):
+                a["id"] = "allinone:" + a["nom"]
+            if a["parent"] == REP:
+                a["parent"] = "allinone:Rep"
+        for e in (avant, apres):
+            e["ids"] = {a["nom"]: (a["id"], a["parent"]) for a in maison.traduire(e, reglages())["appareils"]}
+        self.assertEqual(avant["ids"], apres["ids"])
+
+    def test_reponse_incomplete_pas_de_passage(self):
+        c = carte()
+        self.assertIn("internet", maison.traduire(c, reglages())["mesures"])
+        c["sources"]["compteurs"]["a_jour"] = False
+        self.assertEqual(maison.traduire(c, reglages())["mesures"], {})
 
 
 class FausseMaison(BaseHTTPRequestHandler):
@@ -199,6 +329,7 @@ class ReleveTest(unittest.TestCase):
 
 class AccesTest(unittest.TestCase):
     ACCES = "code-invente-pour-les-tests-1"
+    histoire = None
 
     def ouvrir(self, code, portail=CODE):
         """Vraie carte, branchée sur une fausse allinone qui exige CARTE_CODE."""
@@ -206,7 +337,7 @@ class AccesTest(unittest.TestCase):
         r.code_carte = CODE
         FausseMaison.reponse = (200, carte())
         for i, page in enumerate((FausseMaison, None)):
-            srv = ThreadingHTTPServer(("127.0.0.1", 0), page or fabrique(Releve(r), code, portail))
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), page or fabrique(Releve(r, histoire=self.histoire), code, portail))
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             self.addCleanup(srv.server_close)
             self.addCleanup(srv.shutdown)
@@ -262,7 +393,7 @@ class AccesTest(unittest.TestCase):
         for f in ("index.html", "carte.js", "style.css", "manifest.webmanifest"):
             self.assertNotRegex((web / f).read_text(encoding="utf-8"), r"""(?:src|href|fetch\(|url\()\s*[=:]?\s*["']?/""", f)
 
-    def test_un_telephone_saisit_le_code_une_fois(self):
+    def test_un_telephone_saisit_le_code_valable_30_minutes(self):
         url = self.ouvrir(self.ACCES)
         for faux in ("", "faux", CODE):
             statut, corps, recu = self.saisir(url, faux)
@@ -278,7 +409,9 @@ class AccesTest(unittest.TestCase):
         self.assertEqual(self.demande(url + "/api/etat", Cookie=cookie)[0], 200)
         statut, corps, recu = self.demande(url + "/", Cookie=cookie)
         self.assertEqual((statut, "carte.js" in corps), (200, True))
-        self.assertIn("carte_acces=", recu["Set-Cookie"])                   # prolongé à chaque ouverture
+        self.assertIsNone(recu["Set-Cookie"])                               # rouvrir la carte ne prolonge pas
+        with patch("serveur.__main__.time.monotonic", return_value=time.monotonic() + SESSION + 1):
+            self.assertEqual(self.demande(url + "/api/etat", Cookie=cookie)[0], 401)
         autre = self.ouvrir("un-autre-code-invente-pour-les-tests")         # code changé : les téléphones doivent le ressaisir
         self.assertEqual(self.demande(autre + "/api/etat", Cookie=cookie)[0], 401)
 
@@ -324,7 +457,7 @@ class AccesTest(unittest.TestCase):
         defi = json.loads(self.demande(url + "/api/defi", Authorization=f"Bearer {CODE}")[1])["defi"]
         return f"{url}/api/ouvrir/{defi}/{hmac.new(code.encode(), defi.encode(), 'sha256').hexdigest()}"
 
-    def test_portail_code_long_puis_code_court_a_chaque_ouverture(self):
+    def test_portail_code_long_puis_code_court_valable_30_minutes(self):
         """Le portail garde CARTE_CODE ; les données ne viennent qu'après la saisie de CODE_ACCES dans la page."""
         url, p = self.ouvrir("court-é8"), {"Authorization": f"Bearer {CODE}"}
         for chemin in ("/?integre", "/carte.js", "/style.css"):
@@ -343,8 +476,27 @@ class AccesTest(unittest.TestCase):
         statut, corps, _ = self.demande(f"{url}/api/etat/{jeton}", **p)
         self.assertEqual((statut, len(json.loads(corps)["appareils"])), (200, 7))
         self.assertEqual(self.demande(f"{url}/api/etat/{jeton}")[0], 401)
-        with patch("serveur.__main__.time.monotonic", return_value=time.monotonic() + VEILLE + 1):
+        with patch("serveur.__main__.time.monotonic", return_value=time.monotonic() + SESSION + 1):
             self.assertEqual(self.demande(f"{url}/api/etat/{jeton}", **p)[0], 403)
+
+    def test_choix_faits_sur_la_carte(self):
+        """Places et appareils reconnus : par un portail avec une session ouverte ; en direct, jamais depuis un autre site."""
+        with TemporaryDirectory() as d:
+            self.histoire = h = Histoire(d)
+            url, p, b64 = self.ouvrir(self.ACCES), {"Authorization": f"Bearer {CODE}"}, "czpKZWxseWZpbg"          # s:Jellyfin
+            self.assertEqual(self.demande(f"{url}/api/place/faux/{b64}/3/-2", **p)[0], 403)
+            jeton = json.loads(self.demande(self.preuve(url, self.ACCES), **p)[1])["jeton"]
+            self.assertEqual(self.demande(f"{url}/api/place/{jeton}/{b64}/3/-2", **p)[0], 200)
+            self.assertEqual(json.loads(self.demande(f"{url}/api/etat/{jeton}", **p)[1])["places"], {"s:Jellyfin": [3, -2]})
+            for faux in (f"place/{jeton}/{b64}/3", f"place/{jeton}/{b64}/x/1", f"place/{jeton}/{b64}/999/1", f"place/{jeton}/é/1/1", f"connu/{jeton}/{b64}"):
+                self.assertIn(self.demande(f"{url}/api/{quote(faux)}", **p)[0], (400, 404), faux)
+            cookie = {"Cookie": self.saisir(url, self.ACCES)[2]["Set-Cookie"].split(";")[0]}
+            self.assertEqual(self.demande(f"{url}/api/ranger", **cookie)[0], 403)
+            self.assertEqual(h.places, {"s:Jellyfin": [3, -2]})
+            self.assertEqual(self.demande(f"{url}/api/ranger", X_Carte="1", **cookie)[0], 200)
+            self.assertEqual(h.places, {})
+            self.assertEqual(json.loads(self.demande(f"{url}/api/historique/{b64}", **cookie)[1])["points"], [])
+            h.bd.close()
 
     def test_portail_trop_de_codes_faux(self):
         url, p = self.ouvrir(self.ACCES), {"Authorization": f"Bearer {CODE}"}

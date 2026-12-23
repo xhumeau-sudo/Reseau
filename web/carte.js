@@ -1,13 +1,16 @@
 "use strict";
 {
   const $ = (id) => document.getElementById(id);
-  const C = { down: "#4db5ff", up: "#ff8d4d", disque: "#ffd24d", service: "#3ddc97", invite: "#b18cff", wifi: "#45c8e8", cable: "#8fb4ff", panne: "#ff5d6c", doux: "#9fb0c9" };
+  const C = { down: "#4db5ff", up: "#ff8d4d", disque: "#ffd24d", service: "#3ddc97", invite: "#b18cff", wifi: "#45c8e8", cable: "#8fb4ff", panne: "#ff5d6c", neuf: "#ff7ac0", doux: "#9fb0c9" };
   const calme = matchMedia("(prefers-reduced-motion: reduce)");
   const enExemple = window.EXEMPLE || /[?&]exemple\b/.test(location.search);
 
   // ---------- textes ----------
   const nb = (x) => x.toLocaleString("fr-FR", { maximumFractionDigits: x < 10 ? 1 : 0 });
   const debit = (o) => { if (o == null) return "–"; const b = o * 8; if (b > 0 && b < 1e3) return "< 1 kb/s"; return b >= 1e9 ? nb(b / 1e9) + " Gb/s" : b >= 1e6 ? nb(b / 1e6) + " Mb/s" : nb(Math.round(b / 1e3)) + " kb/s"; };
+  const volume = (o) => (o == null ? "–" : o >= 1e9 ? nb(o / 1e9) + " Go" : o >= 1e6 ? nb(o / 1e6) + " Mo" : nb(Math.round(o / 1e3)) + " ko");
+  const duree = (s) => { const m = Math.round(s / 60), h = Math.floor(m / 60), j = Math.floor(h / 24); return j > 1 ? `${j} jours` : h ? `${h} h ${String(m % 60).padStart(2, "0")}` : `${m} min`; };
+  const jourHeure = (d) => new Date(d).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
   const octets = (o) => (o == null ? "–" : o >= 1e6 ? nb(o / 1e6) + " Mo/s" : nb(Math.round(o / 1e3)) + " ko/s");
   const sens = (n) => `↓ ${debit(n.down)}  ↑ ${debit(n.up)}`;
   const court = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
@@ -141,14 +144,15 @@
     borner(); ajuste = true;
   }
   // La carte ne sort jamais de l'écran : centrée si elle y tient, sinon arrêtée à ses bords
-  function cache() {                                                // hauteur de la carte cachée par la fiche du téléphone
-    if (getComputedStyle($("b-fermer")).display === "none") return 0;
-    const f = $("fiche").getBoundingClientRect(), z = $("scene").getBoundingClientRect(); return f.left > z.left + 40 ? 0 : Math.max(0, z.bottom - f.top);
+  function couvert() {                                              // ce que la fiche cache de la carte : à droite, en bas
+    if ($("detail").hidden) return [0, 0];
+    const f = $("detail").getBoundingClientRect(), z = $("scene").getBoundingClientRect();
+    return f.left > z.left + 40 ? [Math.max(0, z.right - f.left), 0] : [0, Math.max(0, z.bottom - f.top)];
   }
   function borner() {
-    const [a0, b0, a1, b1] = etendue(), s = cam.s, h = haut - cache();
+    const [a0, b0, a1, b1] = etendue(), s = cam.s, [cd, cb] = couvert(), h = haut - cb;
     const tenir = (v, d, f, d0, f0) => ((f - d) * s <= f0 - d0 ? (d0 + f0) / 2 - ((d + f) / 2) * s : Math.min(d0 - d * s, Math.max(f0 - f * s, v)));
-    cam.x = tenir(cam.x, a0, a1, 0, larg); cam.y = tenir(cam.y, b0, b1, MARGE, grande ? h - MARGE_BAS : h);
+    cam.x = tenir(cam.x, a0, a1, 0, larg - cd); cam.y = tenir(cam.y, b0, b1, MARGE, grande ? h - MARGE_BAS : h);
   }
   // Après un geste, la carte glisse encore un peu ; vers un appareil choisi dans la liste, elle s'y rend
   let vitesse = null, trajet = null;
@@ -164,7 +168,7 @@
   }
   function aller(id) {
     const n = noeuds.find((x) => x.id === id); if (!n) return;
-    const d = { x: cam.x, y: cam.y }; cam.x = larg / 2 - (n.x - n.y) * cam.s; cam.y = (haut - cache() + MARGE) / 2 - (n.x + n.y) * ky * cam.s; borner();
+    const d = { x: cam.x, y: cam.y }; const [cd, cb] = couvert(); cam.x = (larg - cd) / 2 - (n.x - n.y) * cam.s; cam.y = (haut - cb + MARGE) / 2 - (n.x + n.y) * ky * cam.s; borner();
     trajet = { x: cam.x, y: cam.y }; vitesse = null; ajuste = false; cam.x = d.x; cam.y = d.y;
   }
 
@@ -225,8 +229,12 @@
   }
 
   function dessinIcone(c, k, x, y, taille, col) {
-    c.save(); c.translate(x - taille / 2, y - taille / 2); c.scale(taille / 24, taille / 24); c.fillStyle = col; c.fill(trace(k)); c.restore();
+    c.save(); c.translate(x - taille / 2, y - taille / 2); c.scale(taille / 24, taille / 24);
+    if (Array.isArray(col)) { const g = c.createLinearGradient(2, 2, 22, 22); g.addColorStop(0, col[0]); g.addColorStop(1, col[1]); col = g; }
+    c.fillStyle = col; c.fill(trace(k)); c.restore();
   }
+  // Une lampe ou une prise n'a sa couleur qu'allumée
+  const teinte = (n) => (n.disque ? "#ffe08a" : (n.appareil?.allume !== false && TEINTES[n.icone]) || "#f1f6ff");
 
   function sousTitre(n) {
     if (n.id === "internet") return etat.internet.enligne === false ? "hors ligne" : sens(etat.internet);
@@ -252,23 +260,24 @@
       } else {
         c.globalAlpha = mort && n.appareil ? 0.5 : 1; bloc(c, n, mort);
         const z = (n.h * T) / 24, ti = T * (n.t > 0.6 ? 1.05 : 0.82), yi = y - z - ti * 0.24;
-        dessinIcone(c, n.icone, x, yi + 1.5, ti, "#0a1120"); dessinIcone(c, n.icone, x, yi, ti, n.service && mort ? C.panne : mort ? "#8594ad" : n.disque ? "#ffe08a" : "#f1f6ff");
+        dessinIcone(c, n.icone, x, yi + 1.5, ti, "#0a1120"); dessinIcone(c, n.icone, x, yi, ti, n.service?.port && mort ? C.panne : mort ? "#8594ad" : teinte(n));
         c.globalAlpha = 1; n.haut = yi - ti / 2;
       }
       dessins.push([x - T * 0.38, n.haut + 1, x + T * 0.38, y]);
     }
     // Étiquettes : l'essentiel d'abord ; une étiquette qui n'a pas de place s'affiche en zoomant (le toucher marche toujours)
-    const rang = (n) => (n.id === choisi ? 0 : n.infra ? 1 : n.service?.ok === false ? 2 : n.appareil && !n.appareil.actif ? 4 : 3);
+    const rang = (n) => (n.id === choisi || estNeuf(n.id) ? 0 : n.infra ? 1 : n.service?.ok === false ? 2 : n.appareil && !n.appareil.actif ? 4 : 3);
     c.textBaseline = "middle"; c.textAlign = "left";
     for (const n of [...noeuds].sort((a, b) => rang(a) - rang(b))) {
       if (n.px < -90 || n.px > larg + 90 || n.py < -20 || n.haut > haut + 40) continue;      // hors de l'écran
       const f = n.infra ? 13.5 : cam.s < 24 ? 10.5 : 12.5, st = sousTitre(n);
-      c.font = `600 ${f}px Roboto, system-ui, sans-serif`; const val = n.appareil?.valeur ? " · " + n.appareil.valeur : "";
+      c.font = `600 ${f}px Roboto, system-ui, sans-serif`; const neuf = estNeuf(n.id), val = n.appareil?.valeur ? " · " + n.appareil.valeur : "";
       let nom = court(n.nom, 26) + val, w = c.measureText(nom).width;
       const place = n.infra || n.id === choisi ? 220 : 2 * PAS * cam.s - 14;      // la largeur jusqu'au voisin de la même rangée
       if (w > place && val) { nom = n.appareil.valeur; w = c.measureText(nom).width; }     // le dessin dit déjà de quel appareil il s'agit
       for (let i = n.nom.length - 1; w > place && !val && i > 3; i--) { nom = court(n.nom, i); w = c.measureText(nom).width; }
       if (st) { c.font = `${f - 1}px Roboto, system-ui, sans-serif`; w = Math.max(w, c.measureText(st).width); }
+      if (neuf) { nom = "Nouveau · " + court(n.nom, 20); w = c.measureText(nom).width; }
       const lw = w + 13, lh = st ? f * 2.9 : f + 6, bas = n.py + n.t * cam.s * ky + 4;
       const dessus = [n.px - lw / 2, n.haut - lh - 2], dessous = [n.px - lw / 2, bas], cotes = [[n.px - n.t * cam.s - 7 - lw, n.py - lh / 2], [n.px + n.t * cam.s + 7, n.py - lh / 2]];
       const essais = n.nombre != null ? [dessus, ...cotes] : n.infra ? [dessus, dessous, ...cotes] : [dessus, dessous];
@@ -276,10 +285,10 @@
       // L'essentiel évite les dessins ; un appareil est nommé au-dessus de lui, ou en dessous si rien d'autre n'y est
       const libres = places.filter((r) => hors(r, dessins)), ici = n.infra ? libres[0] || places[0] : places.find((r) => r[1] === dessus[1]) || libres[0];
       if (!ici) continue;
-      boites.push(ici); const [x, y] = ici, panne = n.service?.ok === false, absent = n.appareil && !n.appareil.actif;
+      boites.push(ici); const [x, y] = ici, panne = n.service?.ok === false && n.service.port, absent = n.appareil && !n.appareil.actif;
       c.beginPath(); c.roundRect(x, y, lw, lh, 4); c.fillStyle = "#0b1424e0"; c.fill();
       if (n.infra) { c.strokeStyle = "#34496e"; c.lineWidth = 1; c.stroke(); }
-      c.fillStyle = panne ? C.panne : absent ? "#5b6b85" : n.couleur; c.fillRect(x + 3, y + 3, 2.5, lh - 6);
+      c.fillStyle = neuf ? C.neuf : panne ? C.panne : absent ? "#5b6b85" : n.couleur; c.fillRect(x + 3, y + 3, 2.5, lh - 6);
       c.font = `600 ${f}px Roboto, system-ui, sans-serif`; c.fillStyle = absent ? C.doux : "#eef4ff"; c.fillText(nom, x + 9, st ? y + f * 0.85 + 1 : y + lh / 2 + 0.5);
       if (st) { c.font = `${f - 1}px Roboto, system-ui, sans-serif`; c.fillStyle = "#b9c8df"; c.fillText(st, x + 9, y + f * 2.05 + 1); }
     }
@@ -329,43 +338,102 @@
   }
 
   // ---------- fiche et liste ----------
+  const estNeuf = (id) => etat.nouveaux?.[id] != null;
   const ligne = (a, b) => { const d = document.createElement("div"); d.className = "l"; for (const t of [a, b]) { const s = document.createElement("span"); s.textContent = t; d.append(s); } return d; };
   function lignes(n) {
     const quand = (d) => (d.mesure ? [["Mesuré à", heure(d.mesure)]] : []);
     if (n.appareil) {
       const a = n.appareil, o = [];
       if (a.lien === "radio") return a.infos;
-      if (!a.actif) o.push(["Absent", a.vu ? "vu le " + new Date(a.vu).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : ""]);
+      if (!a.actif) o.push(["Absent", a.vu ? "vu le " + jourHeure(a.vu) : ""]);
       else if (a.deduit) o.push(["Débit de cette prise de la box", sens(a)]);
       else o.push([a.releve_lent ? "Débit (relevé toutes les 30 s)" : "Débit", a.down == null ? "non mesuré" : sens(a)]);
       const chef = noeuds.find((x) => x.id === a.parent);
       o.push([LIENS[a.lien] + (a.bande ? " " + a.bande : ""), a.ip || ""], ["Branché sur", (chef ? chef.nom : "Livebox") + (a.suppose ? " (supposé)" : "")]);
       if (a.deduit) o.push(["Switch", "déduit : la box ne le voit pas"]);
+      if (a.actif && a.vu) o.push(["Dernière connexion", jourHeure(a.vu)]);
+      if (estNeuf(a.id)) o.unshift(["Vu ici pour la première fois", jourHeure(etat.nouveaux[a.id] * 1000)]);
       return [...o, ...a.infos, ...(a.actif ? quand(a) : [])];
     }
-    if (n.service) return [["État", n.service.ok == null ? "inconnu" : n.service.ok ? "en marche" : "ne répond pas"], ["Port", String(n.service.port)]];
+    if (n.service) {
+      const s = n.service, c = s.conteneurs || [];
+      return [["État", s.ok == null ? "inconnu" : s.ok ? "en marche" : s.port ? "ne répond pas" : "arrêté"], ...(s.port ? [["Port", String(s.port)]] : []),
+        ...c.map(([nom, e]) => ["Conteneur " + nom, e])];
+    }
     if (n.disque) return [["Lecture", octets(n.disque.lecture)], ["Écriture", octets(n.disque.ecriture)], ...n.disque.infos];
     if (n.id === "nas") return [["Débit", sens(n.nas)], ...n.nas.infos, ...quand(n.nas)];
     if (n.id === "wifi") return [["Débit de tout le Wi-Fi", sens(etat.wifi)], ["Connectés à la box", appareils(n.nombre)], ...quand(etat.wifi)];
-    const i = etat.internet; return [["Internet", i.enligne == null ? "état inconnu" : i.enligne ? "en ligne" : "hors ligne"], ["Débit", sens(i)], ["Temps de réponse", i.latence == null ? "–" : i.latence + " ms"], ...quand(i)];
+    const i = etat.internet; return [["Internet", i.enligne == null ? "état inconnu" : i.enligne ? "en ligne" : "hors ligne"], ["Débit", sens(i)], ["Temps de réponse", i.latence == null ? "–" : i.latence + " ms"],
+      ...(i.marche_s ? [["Box en marche depuis", duree(i.marche_s)]] : []), ...quand(i)];
   }
   const LIENS = { cable: "Câble", wifi: "Wi-Fi", invite: "Wi-Fi invité", radio: "Radio", autre: "Liaison inconnue" };
   function fiche() {
     const n = noeuds.find((x) => x.id === choisi), h = $("fiche").querySelector("h2"), d = $("fiche").querySelector("div");
-    $("fiche").classList.toggle("ouverte", !!n);
-    if (n) { h.textContent = n.nom; d.replaceChildren(...lignes(n).map((l) => ligne(...l))); return; }
+    $("detail").hidden = !n;
+    if (n) {
+      $("d-nom").textContent = n.nom; $("d-lignes").replaceChildren(...lignes(n).map((l) => ligne(...l)));
+      $("b-connu").hidden = !estNeuf(n.id); histoire(n);
+    }
     const parents = new Set(etat.appareils.map((a) => a.parent));      // un répéteur répéterait le débit des siens
     const top = etat.appareils.filter((a) => a.actif && !a.deduit && !parents.has(a.id) && a.down != null).sort((a, b) => b.down + b.up - a.down - a.up).slice(0, 3);
     const suite = document.createElement("span"); suite.className = "long"; suite.textContent = " en ce moment"; h.replaceChildren("Les plus actifs", suite);
     d.replaceChildren(...(top.length ? top.map((a) => ligne(a.nom, sens(a))) : [ligne("Débits non mesurés", "")]));
   }
-  function choisir(id) { choisi = id; repeindre(); fiche(); retour(); }
+  function choisir(id) {
+    choisi = id; repeindre(); fiche(); alerte(); retour();
+    const n = noeuds.find((x) => x.id === id), [d, b] = couvert();                 // jamais caché sous sa propre fiche
+    if (n && (n.px > larg - d - 30 || n.py > haut - b - 30)) aller(id); else if (!n && ajuste) { cadrer(); repeindre(); }
+  }
+
+  // ---------- historique d'un élément : chargé à l'ouverture de sa fiche, puis chaque minute ----------
+  const cleHistoire = (n) => (n.id === "livebox" ? "internet" : n.id === "nas" ? n.nas.histoire : n.service || n.disque || n.appareil?.lien === "radio" ? null : n.id);
+  let suivi = { cle: null, le: 0 };
+  async function histoire(n) {
+    const cle = cleHistoire(n), d = $("d-histoire"), t = Date.now();
+    if (cle !== suivi.cle) { suivi = { cle, le: 0 }; d.replaceChildren(); }
+    if (!cle || t - suivi.le < 60000) return;
+    suivi.le = t;
+    try {
+      const h = enExemple ? exemple.historique(cle) : await api("historique", b64(cle)).then((r) => { if (!r.ok) throw r.status; return r.json(); });
+      if (suivi.cle === cle) d.replaceChildren(...tableau(h, etat.memoire, n.appareil ? "Présent" : "En ligne"));
+    } catch { if (suivi.cle === cle && !d.firstChild) d.textContent = "Historique non chargé, nouvel essai dans une minute."; }
+  }
+  function tableau(h, memoire, mot) {
+    const titre = document.createElement("h3"); titre.textContent = "Dernières 24 heures";
+    if (!memoire) { titre.textContent = "Historique indisponible : la carte ne peut rien enregistrer sur le NAS"; return [titre]; }
+    const total = (l) => l.reduce(([d, u, e, p], [, jd, ju, jp, je]) => [jd == null ? d : (d || 0) + jd, ju == null ? u : (u || 0) + ju, e || je, p + jp], [null, null, 0, 0]);
+    const ecrire = ([d, u, e]) => (d == null && u == null ? "non mesuré" : `${e ? "≈ " : ""}↓ ${volume(d)}  ↑ ${volume(u)}`);
+    const jour = total(h.jours.filter((j) => j[0] === h.aujourdhui)), tout = total(h.jours), date = (j) => new Date(j + "T12:00").toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
+    const jeune = h.debut && (Date.parse(h.aujourdhui) - Date.parse(h.debut)) / 864e5 < 6;
+    const o = [ligne("Consommé aujourd'hui", ecrire(jour)), ligne(jeune ? "Depuis le " + date(h.debut) : "Sur 7 jours", ecrire(tout)), ligne(mot + " aujourd'hui", duree(jour[3]))];
+    if (tout[2]) o.push(ligne("≈ : estimé, un relevé toutes les 30 s", ""));
+    if (h.jours.length > 1) {
+      const de = document.createElement("details"), s = document.createElement("summary"); s.textContent = "Jour par jour";
+      de.append(s, ...h.jours.map((j) => ligne(`${date(j[0])}, ${mot.toLowerCase()} ${duree(j[3])}`, ecrire(total([j]))))); o.push(de);
+    }
+    return [titre, courbe(h, debit, mot), ...o];
+  }
+
+  // ---------- appareil jamais vu ----------
+  function alerte() {
+    const l = etat.appareils.filter((a) => estNeuf(a.id)), a = l[0]; $("alerte").hidden = !a || !$("detail").hidden; if (!a) return;
+    $("alerte").querySelector("p").textContent = `Appareil jamais vu : ${a.nom}` + (l.length > 1 ? ` (et ${l.length - 1} autre${l.length > 2 ? "s" : ""})` : "");
+    $("alerte").dataset.id = a.id;
+  }
+  async function connaitre(id) {
+    try { if (!enExemple && !(await api("connu", b64(id))).ok) throw 0; } catch { message("Pas enregistré : la carte ne répond pas. Réessaie."); return; }
+    delete etat.nouveaux[id]; if (enExemple) exemple.connu = true; alerte(); fiche(); repeindre();
+  }
+  const montrer = (id) => { if (!etat.appareils.find((a) => a.id === id)?.actif && !absents) basculerAbsents(); choisir(id); aller(id); };
+  $("alerte").querySelector(".voir").onclick = () => montrer($("alerte").dataset.id);
+  $("alerte").querySelector(".connu").onclick = () => connaitre($("alerte").dataset.id);
+  $("b-connu").onclick = () => connaitre(choisi);
 
   // Le bouton Retour d'Android ferme la liste ou la fiche au lieu de quitter la carte
   let couche = false, prevu = 0;
   function retour() {
     clearTimeout(prevu); prevu = setTimeout(() => {
-      const ouvert = !$("liste").hidden || getComputedStyle($("b-fermer")).display !== "none";
+      const ouvert = !$("liste").hidden || !$("detail").hidden;
       if (ouvert === couche) return;
       couche = ouvert; if (ouvert) history.pushState(null, ""); else history.back();
     });
@@ -375,11 +443,11 @@
   function liste() {
     if ($("liste").hidden) return;
     const q = $("cherche").value.trim().toLocaleLowerCase("fr"), ul = $("liste").querySelector("ul"), y = ul.scrollTop, foyer = document.activeElement?.dataset?.id;
-    ul.replaceChildren(...etat.appareils.filter((a) => (a.nom + " " + a.ip + (a.lien === "radio" ? a.infos.join(" ") : "")).toLocaleLowerCase("fr").includes(q)).sort((a, b) => b.actif - a.actif).map((a) => {
+    ul.replaceChildren(...etat.appareils.filter((a) => (a.nom + " " + a.ip + (a.lien === "radio" ? a.infos.join(" ") : "")).toLocaleLowerCase("fr").includes(q)).sort((a, b) => estNeuf(b.id) - estNeuf(a.id) || b.actif - a.actif).map((a) => {
       const li = document.createElement("li"), b = document.createElement("button"), s = document.createElement("small");
       b.dataset.id = a.id; b.append(a.nom, document.createElement("br"), s); li.className = a.actif ? "" : "absent";
-      s.textContent = [a.actif ? null : "Absent", LIENS[a.lien], a.ip, a.down != null ? sens(a) : null].filter(Boolean).join(" · ");
-      b.onclick = () => { if (!a.actif && !absents) basculerAbsents(); ouvrirListe(false); choisir(a.id); aller(a.id); }; li.append(b); return li;
+      const j = etat.jour?.[a.id]; s.textContent = [estNeuf(a.id) ? "Nouveau" : null, a.actif ? null : "Absent", LIENS[a.lien], a.ip, a.down != null ? sens(a) : null, j && j[0] != null ? "aujourd'hui " + volume(j[0] + (j[1] || 0)) : null].filter(Boolean).map((x) => x.replaceAll(" ", "\u00a0")).join(" · ");
+      b.onclick = () => { ouvrirListe(false); montrer(a.id); }; li.append(b); return li;
     }));
     ul.scrollTop = y; if (foyer) ul.querySelector(`[data-id="${CSS.escape(foyer)}"]`)?.focus({ preventScroll: true });
   }
@@ -408,7 +476,7 @@
     }
     $("titre").textContent = document.title = e.titre;
     const nAbs = e.appareils.filter((a) => !a.actif).length; $("b-absents").textContent = `Absents (${nAbs})`; $("b-absents").hidden = !nAbs;
-    repeindre(); fiche(); liste();
+    repeindre(); fiche(); liste(); alerte();
   }
   function message(t) { $("message").hidden = !t; $("message").textContent = t || ""; }
   function pied() {
@@ -416,7 +484,12 @@
     const n = etat.appareils.filter((a) => a.actif && !a.deduit).length + (etat.nas ? 1 : 0), t = etat.debits_a, age = Date.now() / 1000 - t;
     $("pied").textContent = appareils(n) + " en ligne · " + (!t ? "débits non mesurés" : age > 45 ? `figé depuis ${heure(t)}` : `débits de ${heure(t)}`);
   }
-  let jeton = "";                                                   // gardé en mémoire seulement : rouvrir l'onglet redemande le code
+  // Dans un portail : la session ouverte par le code, valable 30 minutes. Gardée ici pour revenir sur l'onglet sans le ressaisir ; jamais le code
+  let jeton = ""; const SESSION = "carte-session";
+  function garder(j) { jeton = j; try { if (j) localStorage.setItem(SESSION, j); else localStorage.removeItem(SESSION); } catch { /* stockage refusé : code redemandé */ } }
+  if (self !== top || /[?&]integre\b/.test(location.search)) try { jeton = localStorage.getItem(SESSION) || ""; } catch { /* idem */ }
+  const b64 = (t) => btoa(String.fromCharCode(...new TextEncoder().encode(t))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  const api = (quoi, ...args) => fetch(["api", quoi, jeton, ...args].filter((x) => x !== "").join("/"), { headers: { "X-Carte": "1" }, cache: "no-store", signal: AbortSignal.timeout(20000) });
   function entree(oui) {
     if (oui && !$("entree").hidden) return;
     $("entree").hidden = !oui; document.body.classList.toggle("verrou", oui); if (oui) { $("code").value = ""; voir(false); $("code").focus(); }
@@ -430,7 +503,7 @@
       const lire = (u) => fetch(u, { signal: AbortSignal.timeout(20000) }), d = await lire("api/defi");
       if (!d.ok) throw new Error(d.status);
       const { defi } = await d.json(), r = await lire(`api/ouvrir/${defi}/${preuve($("code").value.trim(), defi)}`);
-      if (r.ok) { jeton = "/" + (await r.json()).jeton; entree(false); message(""); releve(); }
+      if (r.ok) { garder((await r.json()).jeton); entree(false); message(""); releve(); }
       else if (r.status === 403) { refus("Code incorrect. Vérifie-le et recommence."); $("code").select(); }
       else if (r.status === 429) refus("Trop d'essais avec un code faux. Attends 5 minutes et recommence.");
       else throw new Error(r.status);
@@ -438,9 +511,9 @@
     b.disabled = false;
   };
   const tirer = enExemple ? async () => exemple() : async () => {
-    const r = await fetch("api/etat" + jeton, { signal: AbortSignal.timeout(20000) });
+    const r = await api("etat");
     if (r.status === 401 && self === top) location.reload();        // code changé : l'écran de saisie revient (pas dans une autre appli)
-    if (r.status === 403) { entree(true); return null; }          // affichée par le portail : code à saisir à chaque ouverture
+    if (r.status === 403) { garder(""); entree(true); return null; }      // affichée par le portail : pas de session, ou finie
     if (!r.ok) throw new Error(r.status); return r.json();
   };
   let reveil = 0, enCours = false;

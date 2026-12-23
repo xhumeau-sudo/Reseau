@@ -21,5 +21,6 @@ try:
     print("Programme à jour", flush=True)
 except Exception as e:
     print("Mise à jour impossible, dernière copie gardée :", e, flush=True)
+os.environ.setdefault("DONNEES", BASE + "/donnees")      # historique et places : gardés d'une mise à jour à l'autre
 os.chdir(BON)
 os.execvp("python3", ["python3", "-m", "serveur"])
