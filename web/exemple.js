@@ -23,7 +23,8 @@ const exemple = (() => {
       allume: icone === "ampoule" ? nom === "Lampe table" : icone === "prise" ? true : null, genre: icone === "ampoule" ? "lampe" : icone,
       commandes: icone === "ampoule" || icone === "prise" ? ["allumer", "couper"] : icone === "aspirateur" ? ["demarrer", "base"] : [], valeur: icone === "compteur" ? Math.round(va("va", 600)) + " VA" : icone === "prise" ? "43 W" : "", down: actif ? va(nom + "d", d) : null, up: actif ? va(nom + "u", u) : null, mesure: t }));
     appareils.push({ id: "volets", nom: "4 volets", icone: "volet", lien: "radio", parent: "Boîtier volets", actif: true, suppose: false, deduit: true, ip: "", vu: "", bande: "",
-      infos: [["Salon", "ouvert"], ["Cuisine", "ouvert à 40 %"], ["Chambre 1", "fermé"], ["Chambre 2", "fermé"]], valeur: "", down: null, up: null, mesure: null });
+      infos: [["Salon", "ouvert"], ["Cuisine", "ouvert à 40 %"], ["Chambre 1", "fermé"], ["Chambre 2", "fermé"]], valeur: "", down: null, up: null, mesure: null,
+      volets: [["Salon", "ouvert"], ["Cuisine", "ouvert à 40 %"], ["Chambre 1", "fermé"], ["Chambre 2", "fermé"]].map(([nom, e]) => ({ id: "v" + nom, nom, etat: e + " (supposé)", commandes: ["ouvrir", "fermer", "stop"] })) });
     const somme = (k, f) => appareils.filter(f).reduce((s, a) => s + (a[k] || 0), 0), wifi = (a) => a.lien !== "cable" && a.parent === B, seul = (a) => !a.deduit && a.icone !== "repeteur";
     return { pret: true, heure: t, debits_a: t, intervalle: 2, titre: "Réseau en direct", erreurs: [],
       internet: { enligne: true, latence: 9, modele: "Livebox", down: somme("down", seul), up: somme("up", seul), mesure: t },

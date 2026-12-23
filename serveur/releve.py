@@ -40,13 +40,14 @@ class Releve:
             cible = self._cibles.get(ident)
         return cible if cible and commande in cible["commandes"] else None
 
-    def commander(self, ident: str, commande: str, demande: str) -> None:
+    def commander(self, ident: str, commande: str, demande: str) -> bool:
         cible = self.permise(ident, commande)
         if not cible:
             raise maison.ErreurMaison("cette commande n'est pas permise")
-        maison.commander(self.r.maison_url, self.r.code_carte, cible, commande, demande)
+        verifiee = maison.commander(self.r.maison_url, self.r.code_carte, cible, commande, demande)
         with self._verrou:
             self._le = float("-inf")
+        return verifiee
 
     def _relire(self) -> dict:
         try:

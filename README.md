@@ -54,6 +54,7 @@ La carte ne commande rien elle-même : elle montre un bouton pour chaque command
 `/api/network/map`) et la lui envoie (`POST /api/network/map/commande`). Rien d'annoncé : aucun bouton.
 
 - Chaque commande se confirme. La confirmation sert une fois et expire après 30 secondes ; allinone revérifie tout.
+- Volets : un par un dans la fiche. Position supposée, mouvement jamais dit vérifié ; Stop proposé seulement après un ordre, sans confirmation.
 - allinone relit l'appareil avant de répondre, jusqu'à 100 secondes. La page redemande le résultat, rien n'est envoyé deux fois.
 - La carte refuse d'elle-même la box, les switchs, les répéteurs, le NAS, les passerelles, une prise dont le nom parle d'une box,
   et les conteneurs d'allinone, HomeAdmin, Tailscale et de la carte.

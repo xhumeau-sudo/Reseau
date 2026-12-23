@@ -72,8 +72,7 @@ def fabrique(releve, code: str, portail: str = ""):
 
     def executer(r: dict, quoi_faire: tuple, conf: str) -> None:
         try:
-            releve.commander(*quoi_faire, conf)
-            r["reponse"] = {"ok": True}
+            r["reponse"] = {"ok": True} if releve.commander(*quoi_faire, conf) else {"ok": True, "verifiee": False}
             logging.info("Commande faite : %s", quoi_faire[1])
         except ErreurMaison as exc:
             r["reponse"] = {"ok": False, "erreur": str(exc)}

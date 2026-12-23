@@ -174,6 +174,17 @@ class CommandesTest(unittest.TestCase):
         self.assertEqual(e["cibles"]["c:radarr"], {"id": "radarr", "genre": "conteneur", "commandes": ["redemarrer"]})
         self.assertNotIn(maison.identifiant(c["nas"]["id"]), e["cibles"])
 
+    def test_volets_commandables_un_par_un(self):
+        c = carte()
+        for a in c["appareils"]:
+            if a["type"] in ("volet", "passerelle"):
+                a["commandes"] = ["ouvrir", "fermer", "stop", *self.TOUT]
+        e = maison.traduire(c, reglages())
+        v = next(a for a in e["appareils"] if a["genre"] == "volet")["volets"]
+        self.assertEqual([(x["nom"], x["etat"], x["commandes"]) for x in v],
+                         [("Bureau", "fermé", ["ouvrir", "fermer", "stop"]), ("Salon", "ouvert à 25 % (supposé)", ["ouvrir", "fermer", "stop"])])
+        self.assertEqual({k: x["id"] for k, x in e["cibles"].items()}, {x["id"]: i for x, i in zip(v, ("allinone:v2", "allinone:v1"))})      # jamais la passerelle
+
     def test_rien_d_annonce_rien_de_permis(self):
         self.assertEqual(maison.traduire(carte(), reglages())["cibles"], {})
 
@@ -339,13 +350,13 @@ class FausseMaison(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
-    recues, statut, erreur, duree = [], 200, None, 0
+    recues, statut, erreur, duree, plus = [], 200, None, 0, {}
 
     def do_POST(self):
         recu = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         type(self).recues.append((self.path, self.headers["Authorization"], recu))
         time.sleep(self.duree)
-        b = json.dumps({"error": self.erreur} if self.erreur else {"ok": self.statut == 200}).encode()
+        b = json.dumps({"error": self.erreur} if self.erreur else {"ok": self.statut == 200, **self.plus}).encode()
         self.send_response(self.statut)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
@@ -604,6 +615,10 @@ class AccesTest(unittest.TestCase):
         for statut, mot in ((403, "interdit"), (502, "ne répond pas"), (500, "500")):
             FausseMaison.statut = statut
             self.assertIn(mot, dire("agir", jeton, dire("preparer", jeton, prise, "couper")["confirmation"])["erreur"])
+        # Un volet ne dit pas s'il a bougé : la page doit le savoir
+        FausseMaison.statut, FausseMaison.plus = 200, {"etat": {"confirme": False}}
+        self.addCleanup(setattr, FausseMaison, "plus", {})
+        self.assertEqual(dire("agir", jeton, dire("preparer", jeton, prise, "couper")["confirmation"]), {"ok": True, "verifiee": False})
         # Les mots d'allinone sont montrés, sauf pour le code refusé
         self.addCleanup(setattr, FausseMaison, "erreur", None)
         FausseMaison.erreur = "« Prise » ne répond pas : l'état relu n'a pas changé"

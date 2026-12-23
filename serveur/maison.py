@@ -69,6 +69,7 @@ def lire(adresse: str, code: str) -> dict:
 # ---------- commandes ----------
 # allinone décide de ce qui est permis et le revérifie ; la carte refuse en plus, d'elle-même, ce qui couperait le réseau
 COMMANDES = ("allumer", "couper", "demarrer", "base", "redemarrer")
+VOLET = ("ouvrir", "fermer", "stop")
 INTOUCHABLES = {"routeur", "switch", "repeteur", "nas", "passerelle"}
 CONTENEURS_INTOUCHABLES = re.compile(r"domotique|allinone|homeadmin|reseau|tailscale", re.I)
 
@@ -78,7 +79,7 @@ def _permises(x: dict, genre: str) -> list[str]:
     if genre == "conteneur":
         interdit, connues = CONTENEURS_INTOUCHABLES.search(nom), ("redemarrer",)
     else:
-        interdit, connues = x.get("type") in INTOUCHABLES or x.get("equipement_reseau") or re.search(r"box\b", nom, re.I), COMMANDES[:4]
+        interdit, connues = x.get("type") in INTOUCHABLES or x.get("equipement_reseau") or re.search(r"box\b", nom, re.I), VOLET if x.get("type") == "volet" else COMMANDES[:4]
     annoncees = x.get("commandes")
     return [c for c in connues if c in annoncees] if isinstance(annoncees, list) and not interdit else []
 
@@ -99,15 +100,18 @@ def _raison(exc) -> str:
             502: "l'appareil ne répond pas"}.get(exc.code, f"erreur {exc.code} d'All-in-One")
 
 
-def commander(adresse: str, code: str, cible: dict, commande: str, demande: str) -> None:
-    """Une commande, envoyée une seule fois. Lève ErreurMaison avec la raison si elle n'est pas faite."""
+def commander(adresse: str, code: str, cible: dict, commande: str, demande: str) -> bool:
+    """Une commande, envoyée une seule fois. Lève ErreurMaison avec la raison si elle n'est pas faite.
+    Faux : ordre accepté sans qu'on puisse vérifier (les volets ne disent pas s'ils ont bougé)."""
     corps = json.dumps({"id": cible["id"], "genre": cible["genre"], "commande": commande, "demande": demande}).encode()
     req = urllib.request.Request(adresse.rstrip("/") + "/api/network/map/commande", corps, method="POST",
                                  headers={"Authorization": f"Bearer {code}", "Content-Type": "application/json"})
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=ATTENTE_COMMANDE) as r:
-            if json.loads(r.read()).get("ok") is not True:
+            d = json.loads(r.read())
+            if d.get("ok") is not True:
                 raise ErreurMaison("All-in-One n'a pas confirmé la commande")
+            return (d.get("etat") or {}).get("confirme") is not False
     except urllib.error.HTTPError as exc:
         raise ErreurMaison(_raison(exc)) from None
     except (OSError, ValueError, AttributeError) as exc:
@@ -241,15 +245,17 @@ def _volets(bruts: list[dict]) -> list[dict]:
         par.setdefault(a["parent"], []).append(a)
     out = []
     for parent, lst in par.items():
-        infos = []
+        infos, un_par_un = [], []
         for a in sorted(lst, key=lambda a: a["nom"] or ""):
             v = _v(a["mesures"].get("ouverture_pct"))
             etat = "inconnu" if v is None else "fermé" if v == 0 else "ouvert" if v == 100 else f"ouvert à {v} %"
-            infos.append([a["nom"], etat + (" (supposé)" if v is not None and a["mesures"].get("position") == "supposee" else "")])
+            etat += " (supposé)" if v is not None and a["mesures"].get("position") == "supposee" else ""
+            infos.append([a["nom"], etat])
+            un_par_un.append({"id": identifiant(a["id"]), "nom": a["nom"], "etat": etat, "commandes": _permises(a, "appareil")})
         n = len(lst)
         out.append({"id": identifiant("volets:" + parent), "nom": f"{n} volet{'s' if n > 1 else ''}", "icone": "volet", "genre": "volet",
                     "ip": "", "lien": "radio", "bande": "", "actif": any(_v(a.get("en_ligne_allinone")) for a in lst), "vu": "",
-                    "parent": identifiant(parent), "suppose": False, "deduit": True, "infos": infos, "valeur": "",
+                    "parent": identifiant(parent), "suppose": False, "deduit": True, "infos": infos, "volets": un_par_un, "valeur": "",
                     "releve_lent": False, **_debit({}), "masquer": False})
     return out
 
@@ -361,7 +367,7 @@ def traduire(c: dict, reglages) -> dict:
         charges = {i: (x["cpu"], x["mem"]) for i, x in charges.items() if (x["cpu"], x["mem"]) != (None, None)}
     if not all(sources[n]["a_jour"] for n in RELEVES if n in sources):       # réponse incomplète : pas de passage dans l'historique
         mesures = {}
-    cibles = {identifiant(a["id"]): {"id": a["id_source"], "genre": "appareil", "commandes": p} for a in bruts if (p := _permises(a, "appareil"))}
+    cibles = {identifiant(a["id"]): {"id": a["id_source"], "genre": "appareil", "commandes": p} for a in bruts + volets if (p := _permises(a, "appareil"))}
     cibles.update({"c:" + x["nom"]: {"id": x["nom"], "genre": "conteneur", "commandes": p} for x in c["nas"].get("conteneurs") or []
                    if (p := _permises(x, "conteneur"))})
     return {"pret": True, "titre": reglages.titre, "intervalle": reglages.intervalle, "heure": _ts(c["genere_a"]),

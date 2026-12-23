@@ -391,7 +391,7 @@
     const quand = (d) => (d.mesure ? [["Mesuré à", heure(d.mesure)]] : []);
     if (n.appareil) {
       const a = n.appareil, o = [];
-      if (a.lien === "radio") return a.infos;
+      if (a.lien === "radio") return a.volets?.some((v) => v.commandes.length) ? [] : a.infos;
       if (!a.actif) o.push(["Absent", a.vu ? "vu le " + jourHeure(a.vu) : ""]);
       else if (a.deduit) o.push(["Débit de cette prise de la box", sens(a)]);
       else o.push([a.releve_lent ? "Débit (relevé toutes les 30 s)" : "Débit", a.down == null ? "non mesuré" : sens(a)]);
@@ -527,9 +527,10 @@
   $("b-charge").onclick = () => { vueNas = "charge"; montrer("nas"); };
 
   // ---------- commandes : seulement celles qu'All-in-One annonce, et toujours confirmées ----------
-  const VERBES = { allumer: "Allumer", couper: "Couper", demarrer: "Lancer le nettoyage", base: "Renvoyer à la base", redemarrer: "Redémarrer" };
+  const VERBES = { allumer: "Allumer", couper: "Couper", demarrer: "Lancer le nettoyage", base: "Renvoyer à la base", redemarrer: "Redémarrer", ouvrir: "Ouvrir", fermer: "Fermer", stop: "Stop" };
   let ordre = { cle: "", confirme: null };
   function commandes(n) {
+    if (n.appareil?.volets?.some((v) => v.commandes.length)) return volets(n);
     const l = n.service ? (n.service.commandes || []).flatMap((c) => c.commandes.map((x) => [c.id, x, c.nom, n.service.commandes.length > 1])) : (n.appareil?.commandes || [])
       .filter((x) => !(x === "allumer" && n.appareil.allume === true) && !(x === "couper" && n.appareil.allume === false)).map((x) => [n.id, x, n.nom]);
     const cle = JSON.stringify([n.id, l]); if (n.id === ordre.id && (ordre.confirme || cle === ordre.cle)) return;       // une confirmation ouverte reste en place
@@ -540,9 +541,54 @@
   const bouton = (t, f, classe = "") => { const b = document.createElement("button"); b.textContent = t; b.className = classe; b.onclick = f; return b; };
   function dit(t, ...suite) { const p = document.createElement("p"); p.setAttribute("role", "status"); p.textContent = t; $("d-commandes").replaceChildren(p, ...suite); }
   function revenir(id, apres = 0) { clearTimeout(ordre.confirme); ordre.confirme = setTimeout(() => { if (ordre.id !== id) return; ordre = { cle: "", confirme: null }; fiche(); }, apres); }
+  const demander = async (...a) => { const r = await api(...a); if (r.status === 403) { garder(""); entree(true); } if (!r.ok) throw r.status; return r.json(); };
+  // Envoie, puis redemande le résultat avec la même confirmation : rien n'est envoyé deux fois
+  async function agir(confirmation, patience = () => {}) {
+    if (enExemple) return { ok: true, verifiee: false };
+    let r = await demander("agir", confirmation);
+    for (const fin = Date.now() + 130000; r.encours && Date.now() < fin;) { patience(); r = await demander("agir", confirmation); }
+    if (r.encours) throw 0; return r;
+  }
+  const SANS_REPONSE = "pas de réponse, regarde si c'est fait avant de recommencer";
+
+  // Les volets, un par un. Ils ne disent pas où ils en sont : position supposée, et Stop proposé seulement après un ordre (à l'arrêt, il les ferait bouger)
+  const COURSE = 60000, gestes = {}; let vusVolets = "";
+  function volets(n) {
+    clearTimeout(ordre.confirme); ordre = { id: n.id, cle: "", confirme: null };
+    const t = Date.now(), d = $("d-commandes"), l = n.appareil.volets.map((v) => { const g = gestes[v.id]; if (g && t > g.fin) delete gestes[v.id]; return [v, gestes[v.id]]; });
+    const neuf = JSON.stringify(l); if (neuf === vusVolets && d.querySelector(".volet")) return; vusVolets = neuf;
+    const foyer = d.contains(document.activeElement) && document.activeElement.dataset.f;
+    d.replaceChildren(...l.map(([v, g]) => {
+      const r = document.createElement("div"), nom = document.createElement("span"), e = document.createElement("small"); r.className = "volet";
+      nom.append(v.nom, document.createElement("br"), e); e.textContent = g ? g.dit : v.etat; if (g) e.setAttribute("role", "status"); r.append(nom);
+      const b = (x, texte, f, classe) => { const o = bouton(texte, f, classe); o.dataset.f = v.id + x; o.setAttribute("aria-label", `${texte}, ${v.nom}`); r.append(o); };
+      if (g?.confirmation) { b("oui", "Oui, " + VERBES[g.x].toLowerCase(), () => bouger(v, g), "oui"); b("non", "Annuler", () => geste(v, null)); }
+      else if (g?.stop) b("stop", "Stop", () => preparer(v, "stop"), "oui");
+      else if (!g?.occupe) for (const x of ["ouvrir", "fermer"]) if (v.commandes.includes(x)) b(x, VERBES[x], () => preparer(v, x));
+      return r;
+    }));
+    if (foyer) d.querySelector(`[data-f="${CSS.escape(foyer)}"]`)?.focus({ preventScroll: true });
+  }
+  function geste(v, g) { if (g) gestes[v.id] = g; else delete gestes[v.id]; if (etat) fiche(); if (g) setTimeout(() => { if (gestes[v.id] === g) geste(v, null); }, g.fin - Date.now() + 50); }
+  const rater = (v, e, stop) => geste(v, { dit: "Pas confirmé : " + e, stop, fin: Date.now() + (stop ? COURSE : 8000) });
+  async function preparer(v, x) {
+    geste(v, { dit: x === "stop" ? "Stop…" : "Un instant…", occupe: true, fin: Date.now() + 25000 });
+    try {
+      const p = enExemple ? { ok: true, confirmation: "exemple" } : await demander("preparer", b64(v.id), x);
+      if (!p.ok) return rater(v, p.erreur, false);
+      if (x !== "stop") return geste(v, { dit: VERBES[x] + " ce volet ?", x, confirmation: p.confirmation, fin: Date.now() + 28000 });
+      const r = await agir(p.confirmation); if (r.ok) geste(v, { dit: "Stop envoyé", fin: Date.now() + 5000 }); else rater(v, r.erreur, false);      // Stop : sans question, chaque seconde compte
+    } catch { rater(v, x === "stop" ? SANS_REPONSE : "la carte ne répond pas", x === "stop" && v.commandes.includes("stop")); }
+  }
+  async function bouger(v, { x, confirmation }) {
+    const stop = v.commandes.includes("stop"), g = { dit: "Envoi…", stop, fin: Date.now() + 130000 }; geste(v, g);
+    const suite = (f) => { if (gestes[v.id] === g) f(); };                             // un Stop entre-temps prend la main
+    try { const r = await agir(confirmation); suite(() => (r.ok ? geste(v, { dit: "Ordre accepté, mouvement non vérifié", stop, fin: Date.now() + COURSE }) : rater(v, r.erreur, false))); }
+    catch { suite(() => rater(v, SANS_REPONSE, stop)); }
+  }
+
   async function confirmer(ici, id, x, nom, verbe, lampe) {
     const effet = x === "couper" && !lampe ? " Ce qui est branché dessus s'éteint." : x === "redemarrer" ? " Il sera coupé un court moment." : "";
-    const demander = async (...a) => { const r = await api(...a); if (r.status === 403) { garder(""); entree(true); } if (!r.ok) throw r.status; return r.json(); };
     const rate = (e) => { if (ordre.id === ici) { dit("Pas confirmé : " + e + "."); revenir(ici, 6000); } };
     ordre.confirme = 1; dit("Un instant…");
     try {
@@ -551,14 +597,10 @@
       dit(`${verbe} « ${nom} » ?${effet}`, bouton("Oui, " + verbe.toLowerCase(), async () => {
         clearTimeout(ordre.confirme); ordre.confirme = 1; dit("Envoi…");
         try {
-          let r = enExemple ? { ok: true } : await demander("agir", p.confirmation);
-          for (const fin = Date.now() + 130000; r.encours && Date.now() < fin;) {      // la même confirmation : rien n'est envoyé deux fois
-            if (ordre.id === ici) dit("Envoyé. All-in-One vérifie que c'est fait, jusqu'à deux minutes…");
-            r = await demander("agir", p.confirmation);
-          }
-          if (r.encours) throw 0; if (!r.ok) return rate(r.erreur);
+          const r = await agir(p.confirmation, () => { if (ordre.id === ici) dit("Envoyé. All-in-One vérifie que c'est fait, jusqu'à deux minutes…"); });
+          if (!r.ok) return rate(r.erreur);
           if (ordre.id === ici) { dit("Commande faite. L'état affiché suit dans les 30 secondes."); revenir(ici, 6000); }
-        } catch { rate("pas de réponse, regarde si c'est fait avant de recommencer"); }
+        } catch { rate(SANS_REPONSE); }
       }, "oui"), bouton("Annuler", () => revenir(ici)));
       revenir(ici, 28000);
     } catch { rate("la carte ne répond pas"); }

@@ -37,6 +37,8 @@ h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--doux); }
 @media (pointer: coarse) { #detail .l { padding: 3px 0; } summary { min-height: 44px; } }
 #b-fermer { position: absolute; top: 4px; right: 6px; width: 48px; min-height: 48px; padding: 0; border: 0; background: none; font-size: 18px; }
 #d-commandes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; } #d-commandes:empty { display: none; } #d-commandes p { flex-basis: 100%; margin: 0; }
+.volet { flex-basis: 100%; display: flex; gap: 6px; align-items: center; } .volet > span { flex: 1; line-height: 1.25; overflow-wrap: anywhere; } .volet small { color: var(--doux); font-size: 12.5px; }
+.volet button { flex: none; min-height: 34px; padding: 0 10px; border-radius: 10px; font-size: 14px; } @media (pointer: coarse) { .volet button { min-height: 44px; } }
 #d-commandes .oui { border-color: #ff8d4d; background: #4a2b1c; font-weight: 600; }
 #b-connu { width: 100%; margin-bottom: 8px; }
 #d-vues, .choix { display: flex; gap: 6px; margin: 2px 0 8px; } #d-vues button, .choix button { flex: 1; min-height: 34px; padding: 0 10px; border-radius: 10px; font-size: 14px; } .choix { margin: 6px 0 4px; }
