@@ -50,7 +50,7 @@
   }
 
   function construire() {
-    const e = etat, portrait = larg < haut * 1.05;
+    const e = etat, portrait = larg < Math.max(900, haut * 1.05);
     ky = portrait ? 0.7 : 0.57;
     const kM = portrait ? 4 : 8;
     const vus = e.appareils.filter((a) => a.actif || absents);
