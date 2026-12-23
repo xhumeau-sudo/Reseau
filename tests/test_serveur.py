@@ -11,7 +11,7 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 from serveur import maison
-from serveur.__main__ import ESSAIS, PAUSE, fabrique
+from serveur.__main__ import ESSAIS, PAUSE, VEILLE, fabrique
 from serveur.reglages import Reglages
 from serveur.releve import Releve
 
@@ -200,13 +200,13 @@ class ReleveTest(unittest.TestCase):
 class AccesTest(unittest.TestCase):
     ACCES = "code-invente-pour-les-tests-1"
 
-    def ouvrir(self, code):
+    def ouvrir(self, code, portail=CODE):
         """Vraie carte, branchée sur une fausse allinone qui exige CARTE_CODE."""
         r = reglages()
         r.code_carte = CODE
         FausseMaison.reponse = (200, carte())
         for i, page in enumerate((FausseMaison, None)):
-            srv = ThreadingHTTPServer(("127.0.0.1", 0), page or fabrique(Releve(r), code))
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), page or fabrique(Releve(r), code, portail))
             threading.Thread(target=srv.serve_forever, daemon=True).start()
             self.addCleanup(srv.server_close)
             self.addCleanup(srv.shutdown)
@@ -229,7 +229,7 @@ class AccesTest(unittest.TestCase):
     def test_sans_le_bon_code_tout_est_refuse(self):
         url = self.ouvrir(self.ACCES)
         faux = [{}, {"Cookie": "carte_acces="}, {"Cookie": "carte_acces=faux"}, {"Cookie": f"carte_acces={self.ACCES}"}]
-        faux += [{"Authorization": a} for a in ("Bearer", "Bearer ", "Bearer faux", f"Bearer {self.ACCES[:-1]}", f"Bearer {CODE}", "Bearer \xe9", self.ACCES)]
+        faux += [{"Authorization": a} for a in ("Bearer", "Bearer ", "Bearer faux", f"Bearer {self.ACCES[:-1]}", f"Bearer {CODE[:-1]}", "Bearer \xe9", self.ACCES)]
         for chemin in ("/", "/index.html", "/carte.js", "/api/etat", "/api/etat?exemple", f"/api/etat?code={self.ACCES}", "//carte.js",
                        "/icone-192.png/../carte.js", "/entree.html"):
             for entetes in faux:
@@ -319,6 +319,44 @@ class AccesTest(unittest.TestCase):
         self.assertEqual(self.demande(url + "/api/etat", Cookie=cookie)[0], 200)     # déjà reconnu : rien ne change
         with patch("serveur.__main__.time.monotonic", return_value=time.monotonic() + PAUSE + 1):
             self.assertEqual(self.saisir(url, self.ACCES)[0], 303)
+
+    def preuve(self, url, code):
+        defi = json.loads(self.demande(url + "/api/defi", Authorization=f"Bearer {CODE}")[1])["defi"]
+        return f"{url}/api/ouvrir/{defi}/{hmac.new(code.encode(), defi.encode(), 'sha256').hexdigest()}"
+
+    def test_portail_code_long_puis_code_court_a_chaque_ouverture(self):
+        """Le portail garde CARTE_CODE ; les données ne viennent qu'après la saisie de CODE_ACCES dans la page."""
+        url, p = self.ouvrir("court-é8"), {"Authorization": f"Bearer {CODE}"}
+        for chemin in ("/?integre", "/carte.js", "/style.css"):
+            self.assertEqual(self.demande(url + chemin, **p)[0], 200)
+        for chemin in ("/api/etat", "/api/etat/", "/api/etat/faux", "/api/ouvrir/faux/faux", "/api/ouvrir/faux"):
+            statut, corps, _ = self.demande(url + chemin, **p)
+            self.assertEqual(statut, 403, chemin)
+            self.assertNotIn("appareils", corps)
+        self.assertEqual(self.demande(self.preuve(url, "faux-code"), **p)[0], 403)
+        bonne = self.preuve(url, "court-é8")
+        self.assertEqual(self.demande(bonne)[0], 401)                        # sans le code du portail : rien
+        statut, corps, recu = self.demande(bonne, **p)
+        self.assertEqual((statut, recu["Set-Cookie"]), (200, None))
+        jeton = json.loads(corps)["jeton"]
+        self.assertEqual(self.demande(bonne, **p)[0], 403)                   # une preuve ne sert qu'une fois
+        statut, corps, _ = self.demande(f"{url}/api/etat/{jeton}", **p)
+        self.assertEqual((statut, len(json.loads(corps)["appareils"])), (200, 7))
+        self.assertEqual(self.demande(f"{url}/api/etat/{jeton}")[0], 401)
+        with patch("serveur.__main__.time.monotonic", return_value=time.monotonic() + VEILLE + 1):
+            self.assertEqual(self.demande(f"{url}/api/etat/{jeton}", **p)[0], 403)
+
+    def test_portail_trop_de_codes_faux(self):
+        url, p = self.ouvrir(self.ACCES), {"Authorization": f"Bearer {CODE}"}
+        for _ in range(ESSAIS):
+            self.assertEqual(self.demande(self.preuve(url, "faux-code"), **p)[0], 403)
+        self.assertEqual(self.demande(self.preuve(url, self.ACCES), **p)[0], 429)
+        self.assertEqual(self.demande(url + "/?integre", **p)[0], 200)
+        self.assertEqual(self.saisir(url, self.ACCES)[0], 303)               # le reste de la maison n'est pas bloqué
+
+    def test_code_du_portail_trop_court_ignore(self):
+        for court in ("", "x" * 23):
+            self.assertEqual(self.demande(self.ouvrir(self.ACCES, court) + "/", Authorization=f"Bearer {court}")[0], 401)
 
     def test_sante_sans_code_ne_dit_rien_du_reseau(self):
         self.assertEqual(self.demande(self.ouvrir(self.ACCES) + "/sante")[:2], (200, '{"ok": true}'))

@@ -26,6 +26,14 @@
   <canvas id="repere" hidden aria-hidden="true"></canvas>
   <p id="message" role="status" hidden></p>
 </main>
+<form id="entree" hidden>
+  <h2>Code d'accès de la carte</h2>
+  <p id="refus" role="alert" hidden></p>
+  <label for="code">Code</label>
+  <input id="code" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required>
+  <label class="voir"><input id="voir" type="checkbox">Afficher le code</label>
+  <button>Ouvrir la carte</button>
+</form>
 <nav>
   <button id="b-liste" aria-expanded="false" aria-controls="liste">Liste</button>
   <button id="b-absents" aria-pressed="false">Absents</button>
@@ -39,6 +47,7 @@
 <footer id="pied">Glisse pour parcourir la carte, pince pour zoomer</footer>
 <script src="icones.js"></script>
 <script src="exemple.js"></script>
+<script src="preuve.js"></script>
 <script src="carte.js"></script>
 </body>
 </html>

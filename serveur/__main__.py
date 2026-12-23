@@ -2,6 +2,7 @@
 import hmac
 import json
 import logging
+import secrets
 import threading
 import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +14,8 @@ from .releve import Releve
 
 CODE_MIN = 8           # longueur minimale de CODE_ACCES ; plus court ou absent : la carte reste fermée
 ESSAIS, PAUSE = 10, 300   # codes faux différents acceptés par adresse, puis attente en secondes
+PORTAIL_MIN = 24         # longueur minimale de CARTE_CODE, que le portail (HomeAdmin, allinone) envoie pour afficher la page
+VEILLE, DEFI = 1800, 120 # secondes : accès du portail oublié sans nouvelle lecture ; durée de vie d'un défi
 WEB = Path(__file__).resolve().parent.parent / "web"
 ENTREE = (WEB / "entree.html").read_text(encoding="utf-8")
 COOKIE = "carte_acces"
@@ -21,7 +24,7 @@ DUREE = 400 * 86400    # la plus longue durée que Chrome accepte, relancée à 
 PUBLICS = {"/manifest.webmanifest", "/icone-192.png", "/icone-512.png"}
 
 
-def fabrique(releve, code: str):
+def fabrique(releve, code: str, portail: str = ""):
     ferme = len(code) < CODE_MIN
     # Le cookie ne contient pas le code ; changer le code le rend sans valeur
     jeton = hmac.new(code.encode(), b"carte-reseau", "sha256").hexdigest()
@@ -29,9 +32,26 @@ def fabrique(releve, code: str):
     def egal(a: str, b: str) -> bool:
         return not ferme and hmac.compare_digest(a.encode("utf-8", "replace"), b.encode())
 
+    defis, acces = {}, {}                   # valeur aléatoire -> heure limite
     faux, verrou = {}, threading.Lock()     # adresse -> {code faux (empreinte): heure}
 
-    def essai(adresse: str, propose: str):
+    def donner(ou: dict, duree: int) -> str:
+        with verrou:
+            t = time.monotonic()
+            for k in [k for k, fin in ou.items() if fin < t] + list(ou)[:-500]:
+                ou.pop(k, None)
+            v = secrets.token_urlsafe(24)
+            ou[v] = t + duree
+            return v
+
+    def vivant(jeton: str) -> bool:
+        with verrou:
+            if acces.get(jeton, 0) < time.monotonic():
+                return False
+            acces[jeton] = time.monotonic() + VEILLE
+            return True
+
+    def essai(adresse: str, propose: str, attendu: str = code):
         """True : bon code ; False : code faux ; None : trop de codes faux, il faut attendre (même avec le bon)."""
         with verrou:
             limite = time.monotonic() - PAUSE
@@ -41,7 +61,7 @@ def fabrique(releve, code: str):
                     del faux[a]
             if len(faux.get(adresse, ())) >= ESSAIS:
                 return None
-            if egal(propose, code):
+            if egal(propose, attendu):
                 return True
             if propose and not ferme:       # le même code faux répété (appli mal réglée) ne compte qu'une fois
                 faux.setdefault(adresse, {})[hmac.new(jeton.encode(), propose.encode("utf-8", "replace"), "sha256").digest()] = time.monotonic()
@@ -64,6 +84,29 @@ def fabrique(releve, code: str):
             """Un programme envoie le code (Authorization: Bearer) ; un navigateur, le cookie reçu après la saisie."""
             genre, _, val = self.headers.get("Authorization", "").partition(" ")
             return self._reconnu() or genre.lower() == "bearer" and self._essai(val.strip())
+
+        def _portail(self) -> bool:
+            """Le portail affiche la page avec son code long ; les données attendent le code court, saisi dans la page."""
+            genre, _, val = self.headers.get("Authorization", "").partition(" ")
+            return len(portail) >= PORTAIL_MIN and genre.lower() == "bearer" and egal(val.strip(), portail)
+
+        def _api_portail(self, chemin: str):
+            """La page ne renvoie jamais le code : elle prouve qu'elle le connaît en signant un défi à usage unique."""
+            quoi, _, reste = chemin.removeprefix("/api/").partition("/")
+            if quoi == "defi":
+                return self._json({"defi": donner(defis, DEFI)})
+            if quoi == "etat" and vivant(reste):
+                return self._json(releve.etat())
+            if quoi == "ouvrir":
+                defi, _, preuve = reste.partition("/")
+                with verrou:
+                    bon = defis.pop(defi, 0) >= time.monotonic()
+                r = essai("portail", preuve, hmac.new(code.encode(), defi.encode(), "sha256").hexdigest()) if bon else False
+                if r:
+                    return self._json({"jeton": donner(acces, VEILLE)})
+                if r is None:
+                    return self._envoie(429, "Trop d'essais avec un code faux. Attends 5 minutes et recommence.", "text/plain")
+            return self._envoie(403, "Code d'accès de la carte à saisir.", "text/plain")
 
         def _reconnu(self) -> bool:
             cookies = (c.strip().partition("=") for c in self.headers.get("Cookie", "").split(";"))
@@ -90,6 +133,8 @@ def fabrique(releve, code: str):
                 return self._json({"ok": True})
             if chemin in PUBLICS:
                 return super().do_GET()
+            if self._portail():
+                return self._api_portail(chemin) if chemin.startswith("/api/") else super().do_GET()
             if not self._autorise():
                 return self._refuse()
             if chemin == "/entrer":
@@ -97,7 +142,7 @@ def fabrique(releve, code: str):
             return self._json(releve.etat()) if chemin == "/api/etat" else super().do_GET()
 
         def do_HEAD(self):
-            if self.path.split("?")[0] in PUBLICS or self._autorise():
+            if self.path.split("?")[0] in PUBLICS or self._portail() or self._autorise():
                 return super().do_HEAD()
             return self._refuse()
 
@@ -151,4 +196,4 @@ if __name__ == "__main__":
     if len(r.code_acces) < CODE_MIN:
         logging.error("Carte fermée : CODE_ACCES doit faire au moins %s caractères", CODE_MIN)
     logging.info("Carte du réseau : http://<adresse du NAS>:%s", r.port)
-    ThreadingHTTPServer(("0.0.0.0", r.port), fabrique(releve, r.code_acces)).serve_forever()
+    ThreadingHTTPServer(("0.0.0.0", r.port), fabrique(releve, r.code_acces, r.code_carte)).serve_forever()

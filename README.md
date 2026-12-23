@@ -44,10 +44,14 @@ D'allinone seulement, par `GET /api/network/map` (format 1). `serveur/maison.py`
 - Autre programme : en-tête `Authorization: Bearer <code>`, par exemple sur `/api/etat`.
 - Sans le bon code : réponse 401, ni page ni données. Répondent sans code : `/sante` (« ok »), l'écran de saisie, le nom et
   l'icône de l'appli.
+- Dans un portail (HomeAdmin, allinone) : le portail garde `CARTE_CODE` et l'envoie en `Authorization: Bearer`. La carte
+  s'affiche alors, mais demande `CODE_ACCES` à chaque ouverture avant de donner la moindre donnée. La page ne l'envoie pas :
+  elle signe un défi (`web/preuve.js`).
 - Dix codes faux différents depuis la même adresse : réponse 429 pendant 5 minutes.
 - Changer le code déconnecte tous les appareils : modifier `.env`, puis recréer le conteneur (Container Manager › Projet › Arrêter, puis Construire).
 
-`CARTE_CODE` est l'autre sens : le code que la carte donne à allinone pour lire les données.
+`CARTE_CODE` (24 caractères au moins) est le code entre programmes : la carte le donne à allinone pour lire les données, et un
+portail le donne à la carte pour l'afficher.
 
 ## Afficher la carte dans une autre appli
 

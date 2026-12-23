@@ -416,9 +416,30 @@
     const n = etat.appareils.filter((a) => a.actif && !a.deduit).length + (etat.nas ? 1 : 0), t = etat.debits_a, age = Date.now() / 1000 - t;
     $("pied").textContent = appareils(n) + " en ligne · " + (!t ? "débits non mesurés" : age > 45 ? `figé depuis ${heure(t)}` : `débits de ${heure(t)}`);
   }
+  let jeton = "";                                                   // gardé en mémoire seulement : rouvrir l'onglet redemande le code
+  function entree(oui) {
+    if (oui && !$("entree").hidden) return;
+    $("entree").hidden = !oui; document.body.classList.toggle("verrou", oui); if (oui) { $("code").value = ""; $("code").focus(); }
+  }
+  function refus(t) { $("refus").hidden = !t; $("refus").textContent = t; }
+  $("voir").onchange = () => { $("code").type = $("voir").checked ? "text" : "password"; };
+  $("entree").onsubmit = async (e) => {
+    e.preventDefault(); const b = $("entree").querySelector("button"); if (b.disabled) return; b.disabled = true; refus("");
+    try {
+      const lire = (u) => fetch(u, { signal: AbortSignal.timeout(20000) }), d = await lire("api/defi");
+      if (!d.ok) throw new Error(d.status);
+      const { defi } = await d.json(), r = await lire(`api/ouvrir/${defi}/${preuve($("code").value.trim(), defi)}`);
+      if (r.ok) { jeton = "/" + (await r.json()).jeton; entree(false); message(""); releve(); }
+      else if (r.status === 403) { refus("Code incorrect. Vérifie-le et recommence."); $("code").select(); }
+      else if (r.status === 429) refus("Trop d'essais avec un code faux. Attends 5 minutes et recommence.");
+      else throw new Error(r.status);
+    } catch { refus("La carte ne répond pas. Réessaie."); }
+    b.disabled = false;
+  };
   const tirer = enExemple ? async () => exemple() : async () => {
-    const r = await fetch("api/etat", { signal: AbortSignal.timeout(20000) });
+    const r = await fetch("api/etat" + jeton, { signal: AbortSignal.timeout(20000) });
     if (r.status === 401 && self === top) location.reload();        // code changé : l'écran de saisie revient (pas dans une autre appli)
+    if (r.status === 403) { entree(true); return null; }          // affichée par le portail : code à saisir à chaque ouverture
     if (!r.ok) throw new Error(r.status); return r.json();
   };
   let reveil = 0, enCours = false;
@@ -427,7 +448,7 @@
     let suite = 2;
     if (!document.hidden) {
       try {
-        const e = await tirer();
+        const e = await tirer(); if (!e) { enCours = false; return; }
         suite = e.intervalle || 5; message(e.erreurs.join(" · ")); if (e.pret) appliquer(e);
       } catch { message("Le serveur de la carte ne répond pas. Nouvel essai en cours."); }
       pied();
