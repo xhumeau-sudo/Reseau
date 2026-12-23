@@ -267,12 +267,12 @@ def _cartes(n: dict) -> list[dict]:
 
 def _charge(x: dict) -> dict:
     """Processeur (part du NAS entier, en %) et mémoire (octets) ; inconnus tant qu'allinone ne les donne pas."""
-    return {"cpu": _v(x.get("processeur_pct")), "mem": _v(x.get("memoire_octets"))}
+    return {"cpu": _v(x.get("processeur_pct")), "mem": _v(x.get("memoire_octets")), "down": _octets(x.get("descendant_bps")), "up": _octets(x.get("montant_bps"))}
 
 
 def _charges(liste: list[dict]) -> dict:
     """Somme des charges connues ; inconnue si aucune ne l'est."""
-    return {k: sum(v) if (v := [c[k] for c in liste if c[k] is not None]) else None for k in ("cpu", "mem")}
+    return {k: sum(v) if (v := [c[k] for c in liste if c[k] is not None]) else None for k in ("cpu", "mem", "down", "up")}
 
 
 def _installes(n: dict) -> list[dict]:
@@ -330,7 +330,7 @@ def _nas(n: dict, moi: dict | None, reglages) -> dict | None:
             "ip": (moi or {}).get("ip", ""), "parent": (moi or {}).get("parent", "livebox"), "suppose": (moi or {}).get("suppose", True), "capacite": (moi or {}).get("capacite"),
             "charge": {"cpu": _v(n["processeur_pct"]), "mem": _v(n["memoire_pct"]), "utilise": _v(n.get("memoire_utilisee_octets")),
                        "total": _v(n.get("memoire_totale_octets")), "mesure": _ts((n["processeur_pct"] or {}).get("a"))},
-            "processus": [{"nom": str(p["nom"])[:60], **_charge(p)} for p in n.get("processus") or [] if p.get("nom")][:20],
+            "processus": [{"nom": str(p["nom"])[:60], "cpu": _v(p.get("processeur_pct")), "mem": _v(p.get("memoire_octets"))} for p in n.get("processus") or [] if p.get("nom")][:20],
             **_somme(_cartes(n)), "infos": infos, "disques": disques, "services": services}
 
 

@@ -279,13 +279,14 @@ class HistoireTest(unittest.TestCase):
     def test_processeur_et_memoire_du_nas_et_de_chaque_service(self):
         c = carte()
         c["nas"]["memoire_pct"] = m(46)
-        c["nas"]["conteneurs"] = [{"nom": "radarr", "en_marche": m(True), "processeur_pct": m(1.5), "memoire_octets": m(1000)},
+        c["nas"]["conteneurs"] = [{"nom": "radarr", "en_marche": m(True), "processeur_pct": m(1.5), "memoire_octets": m(1000), "descendant_bps": m(800)},
                                   {"nom": "radarr-db", "en_marche": m(True), "processeur_pct": m(0.5), "memoire_octets": m(None)},
                                   {"nom": "sonarr", "en_marche": m(True)}, {"nom": "arrete", "en_marche": m(False), "processeur_pct": m(0), "memoire_octets": m(0)}]
         c["nas"]["processus"] = [{"nom": "synoindexd", "processeur_pct": m(3), "memoire_octets": m(7)}]
         e = maison.traduire(c, reglages())
         s = {x["nom"]: (x["cpu"], x["mem"]) for x in e["nas"]["services"]}
         self.assertEqual((s["Radarr"], s["Sonarr"], s["Arrete"]), ((2.0, 1000), (None, None), (None, None)))
+        self.assertEqual([(x["down"], x["up"]) for x in e["nas"]["services"] if x["nom"] in ("Radarr", "Sonarr")], [(100, None), (None, None)])
         self.assertEqual(e["nas"]["processus"], [{"nom": "synoindexd", "cpu": 3, "mem": 7}])
         self.assertEqual(e["charges"], {"nas": (5, 46), "s:Radarr": (2.0, 1000)})
         for _ in range(2):

@@ -68,7 +68,7 @@
 
     const web = N({ id: "internet", nom: "Internet", genre: "globe", couleur: C.down, infra: 1 }, 0, 0);
     const box = N({ id: "livebox", nom: e.internet.modele, icone: "livebox", couleur: C.up, t: 0.7, h: 10, infra: 1 }, 4, 0);
-    L(web, box, { droit: 1, genre: "net", donnees: () => etat.internet });
+    L(web, box, { genre: "net", donnees: () => etat.internet });
 
     // À droite, le NAS (derrière son switch s'il en a un), ses disques et ses services ; à gauche, tout le reste
     const poser = (a, s, k, o = {}) => {
@@ -86,7 +86,7 @@
       const dq = remplir(e.nas.disques, 5, () => [4, 7]);
       e.nas.disques.forEach((d, i) => { const n = N({ id: "d:" + d.id, nom: d.nom, icone: "disque", couleur: C.disque, disque: d }, ...dq.places[i]); L(nas, n, { genre: "disque", donnees: () => ({ down: n.disque.ecriture, up: n.disque.lecture }) }); });
       const sv = remplir(e.nas.services, 9, () => [2, kM]);
-      e.nas.services.forEach((d, i) => { const n = N({ id: "s:" + d.nom, nom: d.nom, icone: ICONES[d.icone] ? d.icone : "serveur", couleur: C.service, service: d }, ...sv.places[i]); L(nas, n, { genre: "service", donnees: () => null }); });
+      e.nas.services.forEach((d, i) => { const n = N({ id: "s:" + d.nom, nom: d.nom, icone: ICONES[d.icone] ? d.icone : "serveur", couleur: C.service, service: d }, ...sv.places[i]); L(nas, n, { genre: "service", donnees: () => (n.service.down == null && n.service.up == null ? null : n.service) }); });
       finDroite = Math.max(8, dq.fin, sv.fin); bas = porte ? 6 : 5;
     }
     // Sous la partie droite, la place est libre : les rangées prennent toute la largeur
@@ -140,7 +140,7 @@
     const mis = [], places = etat.places || {}, choisie = (n) => Object.hasOwn(places, n.id);
     for (const n of [...noeuds.filter(choisie), ...noeuds.filter((n) => !choisie(n))]) { [n.cx, n.cy] = libre(mis, ...(choisie(n) ? places[n.id] : [n.cx, n.cy])); mis.push(n); }
     for (const n of noeuds) { n.x = n.cx * PAS; n.y = n.cy * PAS; }
-    for (const l of liens) l.pts = route(l.de, l.a, l.droit);
+    for (const l of liens) l.pts = route(l.de, l.a);
   }
   // Le filtre cache sans rien déplacer ; ce qui relie à la box reste visible
   function filtrer() {
@@ -150,13 +150,19 @@
     for (let n of noeuds.filter(genre)) while (n && !garde.has(n.id)) { garde.add(n.id); n = vers.get(n.id); }
     noeuds = noeuds.filter((n) => garde.has(n.id)); liens = liens.filter((l) => garde.has(l.a.id));
   }
-  // Tracé à angles droits, entre les rangées : ne passe sous aucun autre appareil
-  function route(a, b, droit) {
-    const h = PAS / 2, p = [[a.x, a.y]];
-    if (droit) { p.push([a.x, b.y], [b.x, b.y]); return p; }
-    const xa = a.x + h * (b.x < a.x ? -1 : 1), yv = a.y + h, xv = b.x - h;
-    p.push([xa, a.y], [xa, yv], [xv, yv], [xv, b.y], [b.x, b.y]);
-    return p.filter((q, i) => !i || q[0] !== p[i - 1][0] || q[1] !== p[i - 1][1]);
+  // Le tracé le plus direct : tout droit si rien n'est sur le chemin, sinon un seul angle, et entre les rangées en dernier recours
+  function route(a, b) {
+    const h = PAS / 2, xa = a.x + h * (b.x < a.x ? -1 : 1), A = [a.x, a.y], B = [b.x, b.y];
+    const essais = [[A, B], [A, [a.x, b.y], B], [A, [b.x, a.y], B], [A, [xa, a.y], [xa, a.y + h], [b.x - h, a.y + h], [b.x - h, b.y], B]];
+    const cout = (p) => {
+      let c = (p.length - 2) * 0.6;
+      for (let i = 1; i < p.length; i++) {
+        const [x, y] = p[i - 1], u = p[i][0] - x, v = p[i][1] - y, l = u * u + v * v; if (!l) continue; c += Math.sqrt(l);
+        for (const n of noeuds) if (n !== a && n !== b) { const k = Math.max(0, Math.min(1, ((n.x - x) * u + (n.y - y) * v) / l)); if (Math.hypot(x + k * u - n.x, y + k * v - n.y) < n.t + 0.12) c += 3; }
+      }
+      return c;
+    };
+    return essais.map((p) => [cout(p), p]).sort((p, q) => p[0] - q[0])[0][1].filter((q, i, p) => !i || q[0] !== p[i - 1][0] || q[1] !== p[i - 1][1]);
   }
   // ---------- projection et cadrage ----------
   const P = (x, y, z = 0) => [cam.x + (x - y) * cam.s, cam.y + (x + y) * ky * cam.s - (z * cam.s) / 24];
@@ -245,6 +251,7 @@
       const col = l.genre === "disque" ? C.disque : l.genre === "service" ? C.service : chaleur(l), f = l.genre === "net" || l.genre === "ondes" ? force(charge(l)) : 0;
       l.ecran = l.pts.map(([x, y]) => P(x, y)); l.cumul = [0];
       for (let i = 1; i < l.ecran.length; i++) l.cumul.push(l.cumul[i - 1] + Math.hypot(l.ecran[i][0] - l.ecran[i - 1][0], l.ecran[i][1] - l.ecran[i - 1][1]));
+      if (choisi === cleLien(l)) { poly(c, l.ecran); c.setLineDash([]); c.lineCap = "round"; c.strokeStyle = "#ffffff38"; c.lineWidth = 11; c.stroke(); }
       poly(c, l.ecran); c.setLineDash(l.suppose ? [7, 6] : l.genre === "ondes" || l.genre === "service" ? [2, 5] : []);
       c.lineCap = "round"; c.strokeStyle = mort ? "#5b6b8550" : col.length > 7 ? col : col + "70"; c.lineWidth = (l.genre === "net" ? 2 : 1.6) + 2.4 * f; c.stroke();
     }
@@ -253,6 +260,20 @@
       const [x, y] = prise.case.map((v) => v * PAS), d = PAS / 2; poly(c, [P(x - d, y - d), P(x + d, y - d), P(x + d, y + d), P(x - d, y + d)]); c.closePath();
       c.fillStyle = "#12a5c544"; c.fill(); c.strokeStyle = "#5fe0ff"; c.lineWidth = 2; c.stroke();
     }
+  }
+  // ---------- toucher un lien ----------
+  const cleLien = (l) => "l:" + l.a.id;
+  // Ce qui est choisi : un élément, ou un lien présenté comme un élément
+  function element(id) {
+    const n = noeuds.find((x) => x.id === id), l = n || !id ? null : liens.find((x) => cleLien(x) === id); if (!l) return n;
+    const nom = (x) => (x.appareil?.valeur ? x.appareil.nom : x.nom);
+    return { id, nom: `${nom(l.de)} – ${nom(l.a)}`, lien: l, couleur: l.genre === "disque" ? C.disque : l.genre === "service" ? C.service : "#3cebcd" };
+  }
+  // Les liens sous le doigt, le plus chargé d'abord : ils se partagent souvent le même tracé
+  function liensSous(x, y, marge) {
+    const ecart = (l) => { let m = Infinity; for (let i = 1; i < (l.ecran?.length || 0); i++) { const [a, b] = l.ecran[i - 1], u = l.ecran[i][0] - a, v = l.ecran[i][1] - b, k = Math.max(0, Math.min(1, ((x - a) * u + (y - b) * v) / (u * u + v * v || 1))); m = Math.min(m, Math.hypot(a + k * u - x, b + k * v - y)); } return m; };
+    const l = liens.map((x) => [ecart(x), x]).filter(([d]) => d <= marge), pres = Math.min(...l.map(([d]) => d));
+    return l.filter(([d]) => d <= pres + 3).map(([, x]) => x).sort((a, b) => (charge(b) || 0) - (charge(a) || 0));
   }
   // Couleur d'un lien : du gris au turquoise selon le débit ; rouge à partir de 80 % de ce qu'il peut porter, quand on le sait
   const charge = (l) => { const d = l.donnees() || {}; return d.down == null && d.up == null ? null : Math.max(d.down || 0, d.up || 0); };
@@ -414,17 +435,62 @@
     const i = etat.internet; return [["Internet", i.enligne == null ? "état inconnu" : i.enligne ? "en ligne" : "hors ligne"], ["Débit", sens(i)], ["Temps de réponse", i.latence == null ? "–" : i.latence + " ms"],
       ...(i.marche_s ? [["Box en marche depuis", duree(i.marche_s)]] : []), ...quand(i)];
   }
+  // Un lien : son débit, sa nature, ce qu'il peut porter
+  function lignesLien(l) {
+    const d = l.donnees() || {}, a = l.a.appareil, i = etat.internet, cap = d.capacite;
+    if (l.genre === "disque") return [["Lu sur le disque", octets(d.up)], ["Écrit sur le disque", octets(d.down)]];
+    if (l.genre === "service") return [["Reçu et envoyé", d.down == null && d.up == null ? "non mesuré" : sens(d)]];
+    const o = [["Passe en ce moment", a && !a.actif ? "rien, absent" : d.down == null && d.up == null ? "non mesuré" : sens(d)]];
+    if (l.a.id === "livebox") o.push(["Liaison", i.lien ? "Internet (" + i.lien + ")" : "Internet"]);
+    else if (l.a.id === "wifi") o.push(["Liaison", "Wi-Fi de la box"]);
+    else o.push(["Liaison", (a ? LIENS[a.lien] + (a.bande ? " " + a.bande : "") : "Câble") + (l.suppose ? " (supposée)" : "")]);
+    if (cap) o.push(["Utilisé", pct((Math.max(d.down || 0, d.up || 0) * 8e-4) / cap) + " de " + (cap >= 1000 ? nb(cap / 1000) + " Gb/s" : cap + " Mb/s")]);
+    if (d.releve_lent) o.push(["Relevé", "toutes les 30 s"]);
+    if (d.mesure) o.push(["Mesuré à", heure(d.mesure)]);
+    return o;
+  }
+  // Qui fait passer ce débit : les appareils au bout du lien, ou les services pour le NAS
+  function derriere(l) {
+    const id = l.a.id, chefs = new Set(etat.appareils.map((a) => a.parent)), vifs = etat.appareils.filter((a) => a.actif && !a.deduit), nas = etat.nas && { id: "nas", nom: etat.nas.nom, down: etat.nas.down, up: etat.nas.up };
+    const sous = (p) => [...vifs.filter((a) => a.parent === p).flatMap((a) => (chefs.has(a.id) ? [a, ...sous(a.id)] : [a])), ...(nas && etat.nas.parent === p ? [nas] : [])];
+    if (id === "nas") return etat.nas.services.map((s) => ({ id: "s:" + s.nom, nom: s.nom, down: s.down, up: s.up }));
+    if (id === "livebox") return [...vifs.filter((a) => !vifs.some((b) => b.parent === a.id)), ...(nas ? [nas] : [])];
+    if (id === "wifi") return liens.filter((x) => x.de.id === "wifi" && x.a.appareil?.actif).map((x) => x.a.appareil);
+    return l.a.appareil ? sous(id) : [];
+  }
+  let vuPasse = "", autres = [], tousFlux = false, appuye = false;
+  function passage(n) {
+    const d = $("d-passe"); d.hidden = !n.lien; if (!n.lien) { vuPasse = ""; return; }
+    const l = n.lien, id = l.a.id, total = (x) => (x.down || 0) + (x.up || 0), tout = derriere(l), qui = tout.filter((x) => x.down != null || x.up != null).sort((a, b) => total(b) - total(a));
+    const voisins = autres.filter((c) => c !== n.id).map((c) => element(c)).filter(Boolean), neuf = JSON.stringify([n.id, qui.map((x) => [x.id, x.nom, x.down, x.up]), voisins.map((v) => v.id), tousFlux, tout.length]);
+    if (neuf === vuPasse || (appuye && vuPasse)) return; vuPasse = neuf;
+    const foyer = d.contains(document.activeElement) && document.activeElement.dataset.f, o = [], note = (t) => { const p = document.createElement("p"); p.className = "note"; p.textContent = t; o.push(p); }, titre = (t) => { const h = document.createElement("h3"); h.textContent = t; o.push(h); };
+    if (tout.length) {
+      titre(id === "nas" ? "Quel service" : "Qui l'utilise");
+      if (!qui.length) note(id === "nas" ? "All-in-One ne donne pas encore le débit de chaque service." : "Débits non mesurés.");
+      for (const x of tousFlux ? qui : qui.slice(0, 5)) {
+        const b = bouton("", () => montrer(x.id), "rang"); b.dataset.f = x.id; b.replaceChildren(ligne(x.nom, sens(x)), part(total(x) / (total(qui[0]) || 1), "#1fa694")); o.push(b);
+      }
+      if (qui.length > 5) { const b = bouton(tousFlux ? "Voir moins" : `Tout voir (${qui.length})`, () => { tousFlux = !tousFlux; vuPasse = ""; fiche(); }, "plus"); b.dataset.f = "tous"; o.push(b); }
+    }
+    if (l.genre === "service") note(l.a.service.down == null && l.a.service.up == null ? "All-in-One ne donne pas encore le débit de ce service." : "Débit de ce service, vers Internet et la maison ensemble.");
+    else if (l.genre !== "disque") note("La box compte les données, elle ne dit pas ce qu'elles contiennent : ni site, ni vidéo, ni fichier.");
+    if (voisins.length) { titre("Au même endroit"); for (const v of voisins) { const b = bouton(v.nom, () => choisir(v.id), "plus"); b.dataset.f = v.id; o.push(b); } }
+    d.replaceChildren(...o); if (foyer) d.querySelector(`[data-f="${CSS.escape(foyer)}"]`)?.focus({ preventScroll: true });
+  }
+  $("detail").addEventListener("pointerdown", () => { appuye = true; });       // une liste ne se redessine pas sous le doigt : le toucher serait perdu
+  for (const t of ["pointerup", "pointercancel"]) addEventListener(t, () => { appuye = false; }, true);
   const LIENS = { cable: "Câble", wifi: "Wi-Fi", invite: "Wi-Fi invité", radio: "Radio", autre: "Liaison inconnue" };
   function fiche() {
-    const n = noeuds.find((x) => x.id === choisi), h = $("fiche").querySelector("h2"), d = $("fiche").querySelector("div");
+    const n = element(choisi), h = $("fiche").querySelector("h2"), d = $("fiche").querySelector("div");
     $("detail").hidden = !n;
     if (n) {
-      const col = teinte(n); $("detail").style.borderColor = n.appareil && !n.appareil.actif ? "#8594ad" : col === "#f1f6ff" ? n.couleur : [col].flat()[0];
-      $("d-nom").textContent = n.nom; $("d-lignes").replaceChildren(...lignes(n).map((l) => ligne(...l)));
+      const col = teinte(n); $("detail").style.borderColor = n.lien ? n.couleur : n.appareil && !n.appareil.actif ? "#8594ad" : col === "#f1f6ff" ? n.couleur : [col].flat()[0];
+      $("d-nom").textContent = n.nom; $("d-lignes").replaceChildren(...(n.lien ? lignesLien(n.lien) : lignes(n)).map((l) => ligne(...l))); passage(n);
       $("b-connu").hidden = !estNeuf(n.id); commandes(n);
       const nas = n.id === "nas" && n.nas.charge, seul = nas && vueNas === "charge"; $("d-vues").hidden = !nas; $("d-lignes").hidden = $("d-histoire").hidden = seul; $("d-charge").hidden = !(seul || n.service);
       for (const b of $("d-vues").children) b.setAttribute("aria-pressed", b.dataset.v === vueNas);
-      if (seul || n.service) peindreCharge(n); if (!seul) histoire(n);
+      if (seul || n.service) peindreCharge(n); if (!seul) histoire(n.lien ? n.lien.a : n);
     }
     const parents = new Set(etat.appareils.map((a) => a.parent));      // un répéteur répéterait le débit des siens
     const top = etat.appareils.filter((a) => a.actif && !a.deduit && !parents.has(a.id) && a.down != null).sort((a, b) => b.down + b.up - a.down - a.up).slice(0, 3);
@@ -432,9 +498,9 @@
     d.replaceChildren(...(top.length ? top.map((a) => ligne(a.nom, sens(a))) : [ligne("Débits non mesurés", "")]));
   }
   function choisir(id) {
-    choisi = id; if (!id) { poserFiche(null); vueNas = "general"; tous = false; } repeindre(); fiche(); alerte(); retour();
+    choisi = id; if (!id) { poserFiche(null); vueNas = "general"; tous = false; } tousFlux = false; repeindre(); fiche(); alerte(); retour();
     const n = noeuds.find((x) => x.id === id), [d, b] = couvert();                 // jamais caché sous sa propre fiche
-    if (n && (n.px > larg - d - 30 || n.py > haut - b - 30)) aller(id); else if (!n && ajuste) { cadrer(); repeindre(); }
+    if (n && (n.px > larg - d - 30 || n.py > haut - b - 30)) aller(id); else if (!id && ajuste) { cadrer(); repeindre(); }
   }
 
   // La fiche se déplace par son titre ; fermée, elle reprend sa place habituelle
@@ -650,7 +716,7 @@
   }
   function filtrerPar(f) {
     filtre = $("b-filtre").value = f; $("b-filtre").classList.toggle("actif", f !== "tout"); if (!etat) return;
-    ajuste = true; appliquer(etat); if (choisi && !noeuds.some((n) => n.id === choisi)) choisir(null);
+    ajuste = true; appliquer(etat); if (choisi && !element(choisi)) choisir(null);
   }
 
   // ---------- déplacer les éléments ; les places sont gardées par le serveur, en cases, les mêmes sur tous les écrans ----------
@@ -662,7 +728,7 @@
   function tenir() {
     const { n, dx, dy, ecran } = prise, [x, y] = auSol(...ecran), B = 60 * PAS, borne = (v) => Math.max(-B, Math.min(B, v));
     n.x = borne(x + dx); n.y = borne(y + dy); prise.case = libre(noeuds.filter((m) => m !== n), Math.round(n.x / PAS), Math.round(n.y / PAS));
-    for (const l of liens) if (l.a === n || l.de === n) l.pts = route(l.de, l.a, l.droit);
+    for (const l of liens) if (l.a === n || l.de === n) l.pts = route(l.de, l.a);
     noeuds.sort((a, b) => a.x + a.y - b.x - b.y); repeindre();
   }
   function lacher(garder) {
@@ -776,7 +842,7 @@
       else if (n && e.pointerType !== "mouse") appui = setTimeout(() => { if (doigts.size === 1 && bouge < 8 && noeuds.includes(n)) { saisir(n, ...p); prise.appui = true; navigator.vibrate?.(15); } }, 450);
     } else { clearTimeout(appui); lacher(false); } pince = 0; });
   o.addEventListener("contextmenu", (e) => { if (doigts.size || prise) e.preventDefault(); });
-  o.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && !e.buttons && etat) o.style.cursor = sous(...ici(e)) ? "move" : ""; });
+  o.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && !e.buttons && etat) o.style.cursor = sous(...ici(e)) ? "move" : liensSous(...ici(e), 9).length ? "pointer" : ""; });
   o.addEventListener("pointermove", (e) => {
     const av = doigts.get(e.pointerId); if (!av || !etat) return;
     const [x, y] = ici(e); doigts.set(e.pointerId, [x, y]); bouge += Math.hypot(x - av[0], y - av[1]);
@@ -787,7 +853,7 @@
   });
   const fin = (e) => {
     if (!doigts.delete(e.pointerId)) return; pince = 0; clearTimeout(appui);
-    const n = etat && sous(...ici(e));      // avant de lâcher : la carte se reconstruit, les éléments n'ont plus de place à l'écran jusqu'au prochain dessin
+    const n = etat && sous(...ici(e)), flux = etat && !n ? liensSous(...ici(e), e.pointerType === "mouse" ? 9 : 16).map(cleLien) : [];      // avant de lâcher : la carte se reconstruit, les éléments n'ont plus de place à l'écran jusqu'au prochain dessin
     if (prise) { const clic = !prise.bouge && !prise.appui; lacher(e.type === "pointerup"); if (!clic) return; }
     const p = elan.find((q) => e.timeStamp - q[0] < 90), q = elan.at(-1);
     if (e.type === "pointerup" && !doigts.size && p && q[0] - p[0] > 15 && !calme.matches) vitesse = { x: ((q[1] - p[1]) / (q[0] - p[0])) * 1000, y: ((q[2] - p[2]) / (q[0] - p[0])) * 1000 };
@@ -795,7 +861,11 @@
     const [x, y] = ici(e), t = performance.now();
     if (t - dernier.t < 320 && Math.hypot(x - dernier.x, y - dernier.y) < 30) { clearTimeout(attente); dernier.t = 0; zoom(cam.s > (grande ? LISIBLE : cam.base) * 1.4 ? (grande ? LISIBLE : cam.base) / cam.s : grande && cam.s < LISIBLE * 0.9 ? LISIBLE / cam.s : 1.8, x, y); return; }
     dernier = { t, x, y };
-    clearTimeout(attente); attente = setTimeout(() => choisir(n ? n.id : null), 180);
+    clearTimeout(attente); attente = setTimeout(() => {
+      autres = flux; choisir(n ? n.id : flux[0] || null);
+      const [d, b] = couvert(), dx = Math.min(0, larg - d - 40 - x), dy = Math.min(0, haut - b - 40 - y);             // l'endroit touché reste visible à côté de la fiche
+      if (!n && flux.length && (dx || dy)) { const c = { ...cam }; cam.x += dx; cam.y += dy; borner(); trajet = { x: cam.x, y: cam.y }; vitesse = null; ajuste = false; cam.x = c.x; cam.y = c.y; }
+    }, 180);
   };
   o.addEventListener("pointerup", fin); o.addEventListener("pointercancel", fin);
   o.addEventListener("wheel", (e) => { e.preventDefault(); if (etat) zoom(Math.exp(-e.deltaY * 0.0015), ...ici(e)); }, { passive: false });

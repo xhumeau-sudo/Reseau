@@ -59,6 +59,12 @@ La carte ne commande rien elle-même : elle montre un bouton pour chaque command
 - La carte refuse d'elle-même la box, les switchs, les répéteurs, le NAS, les passerelles, une prise dont le nom parle d'une box,
   et les conteneurs d'allinone, HomeAdmin, Tailscale et de la carte.
 
+## Toucher un flux
+
+Toucher un lien ouvre sa fiche : débit, part utilisée de ce qu'il peut porter, qui l'utilise et les dernières 24 heures. Des liens
+posés sur le même tracé sont proposés ensemble. Le contenu (site, vidéo, fichier) n'est pas connu, et la fiche le dit. Débit de
+chaque service du NAS : `nas.conteneurs[].descendant_bps` et `.montant_bps`, s'ils existent.
+
 ## Processeur et mémoire
 
 « Charge du NAS » (ou l'onglet « Charge » de sa fiche) : processeur et mémoire du NAS, ce qui consomme le plus, et les dernières
