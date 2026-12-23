@@ -11,79 +11,99 @@
   const octets = (o) => (o == null ? "–" : o >= 1e6 ? nb(o / 1e6) + " Mo/s" : nb(Math.round(o / 1e3)) + " ko/s");
   const sens = (n) => `↓ ${debit(n.down)}  ↑ ${debit(n.up)}`;
   const court = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
-  const connexions = (n) => (n ? `${n} connexion${n > 1 ? "s" : ""}` : "au repos");
+  const appareils = (n) => `${n} appareil${n > 1 ? "s" : ""}`;
+  const heure = (t) => new Date(t * 1000).toLocaleTimeString("fr-FR");
 
-  // ---------- dessin de chaque appareil, d'après son nom et son type ----------
-  const GENRES = [
-    ["decodeur", /d[ée]codeur|set.?top|stb|chromecast|fire.?tv|apple.?tv|shield/], ["tele", /\btv\b|t[ée]l[ée]vis|bravia|webos/],
-    ["montre", /watch|montre/], ["tablette", /ipad|tablet|\btab\b/], ["telephone", /iphone|phone|t[ée]l[ée]phone|galaxy|pixel|redmi|xiaomi|oneplus|huawei|mobile|android/],
-    ["camera", /cam[ée]ra|\bcam\b|eufy|t8400|ring|sonnette/], ["aspirateur", /roomba|irobot|aspirateur|vacuum/],
-    ["enceinte", /nest|google.?home|echo|alexa|sonos|enceinte|speaker|homepod/], ["ampoule", /lamp|ampoule|spot|bulb|hue|lumi[èe]re|light/],
-    ["prise", /prise|plug|tuya|socket|eightree/], ["compteur", /denky|linky|tasmota|compteur/], ["volet", /tahoma|somfy|volet/],
-    ["imprimante", /print|imprimante|epson|canon|brother|\bhp\b|deskjet|envy/], ["console", /playstation|\bps[45]\b|xbox|nintendo|switch|console/],
-    ["repeteur", /r[ée]p[ée]teur|repeater|extender|mesh/], ["nas", /\bnas\b|synology|diskstation/], ["thermostat", /thermostat|netatmo|tado/],
-    ["bureau", /desktop|\bpc\b(?!.*port)|imac|tour\b/], ["ordinateur", /laptop|portable|macbook|computer|ordinateur|\bpc\b/]];
-  const icone = (a) => (ICONES[a.icone] ? a.icone : (GENRES.find(([, r]) => r.test(a.nom.toLowerCase())) || GENRES.find(([, r]) => r.test((a.type || "").toLowerCase())) || ["appareil"])[0]);
   const chemins = {};
   const trace = (k) => (chemins[k] ||= new Path2D(ICONES[k] || ICONES.appareil));
 
   // ---------- état ----------
   let etat = null, noeuds = [], liens = [], sol = null, choisi = null, absents = false, plan = "";
-  let larg = 0, haut = 0, dpr = 1, ky = 0.57, cam = { s: 20, x: 0, y: 0 }, ajuste = true, recu = 0;
+  let larg = 0, haut = 0, dpr = 1, ky = 0.57, cam = { s: 20, x: 0, y: 0 }, ajuste = true;
   const cv = { fond: $("fond"), flux: $("flux"), objets: $("objets") };
   const cx = Object.fromEntries(Object.entries(cv).map(([k, c]) => [k, c.getContext("2d")]));
 
   // ---------- plan : cases (i, j) ; k = i - j va de gauche à droite, s = i + j de haut en bas ----------
   const PAS = 1.8;
   const pos = (s, k) => ({ x: ((s + k) / 2) * PAS, y: ((s - k) / 2) * PAS });
-  function remplir(liste, s0, k0, k1, saute = () => false) {
-    let s = s0; const out = []; let reste = liste.length;
-    while (reste > 0) {
-      const ks = [];
-      for (let k = k0; k <= k1; k++) if (((k + s) % 2 + 2) % 2 === 0 && !saute(s, k)) ks.push(k);
-      ks.sort((a, b) => Math.abs(a - (k0 + k1) / 2) - Math.abs(b - (k0 + k1) / 2));
-      const pris = ks.slice(0, reste).sort((a, b) => a - b);
-      for (const k of pris) out.push([s, k]);
-      reste -= pris.length; s++;
+  // Range une liste, rangée par rangée, entre les colonnes que `bornes(s)` autorise
+  function remplir(liste, s, bornes) {
+    const places = []; let reste = liste.length;
+    for (; reste > 0; s++) {
+      const [k0, k1] = bornes(s), ks = [], c = (k0 + k1) / 2;
+      for (let k = k0; k <= k1; k++) if ((k + s) % 2 === 0) ks.push(k);
+      const pris = ks.sort((a, b) => Math.abs(a - c) - Math.abs(b - c)).slice(0, reste).sort((a, b) => a - b);
+      for (const k of pris) places.push([s, k]);
+      reste -= pris.length;
     }
-    return { places: out, fin: s - 1 };
+    return { places, fin: s - 1 };
   }
 
   function construire() {
-    const e = etat, portrait = larg < Math.max(900, haut * 1.05);
+    const e = etat, portrait = larg < Math.max(900, haut * 1.05), kM = portrait ? 4 : 9;
     ky = portrait ? 0.7 : 0.57;
-    const kM = portrait ? 4 : 8;
-    const vus = e.appareils.filter((a) => a.actif || absents);
-    const filaires = vus.filter((a) => a.lien === "cable" || a.lien === "autre"), ondes = vus.filter((a) => a.lien === "wifi" || a.lien === "invite");
+    const vus = e.appareils.filter((a) => a.actif || absents), parId = new Map(vus.map((a) => [a.id, a])), faits = new Map();
     noeuds = []; liens = [];
-    const N = (o, s, k) => { const n = { t: 0.5, h: 7, ...o, ...pos(s, k), cle: o.id }; noeuds.push(n); return n; };
+    const N = (o, s, k) => { const n = { t: 0.5, h: 7, ...o, ...pos(s, k) }; noeuds.push(n); faits.set(n.id, n); return n; };
     const L = (de, a, o) => liens.push({ de, a, pts: route(de, a, o.droit), ...o });
+    const enfants = (id) => vus.filter((a) => a.parent === id);
 
-    const web = N({ id: "internet", nom: "Internet", genre: "globe", couleur: C.down, infra: 1, donnees: e.internet, icone: "internet" }, portrait ? 1.4 : 0, 0);
-    const box = N({ id: "livebox", nom: e.internet.modele || "Livebox", icone: "livebox", couleur: "#ff8d4d", t: 0.7, h: 10, infra: 1, donnees: e.internet }, 4, 0);
+    const web = N({ id: "internet", nom: "Internet", genre: "globe", couleur: C.down, infra: 1 }, portrait ? 1.4 : 0, 0);
+    const box = N({ id: "livebox", nom: e.internet.modele, icone: "livebox", couleur: C.up, t: 0.7, h: 10, infra: 1 }, 4, 0);
     L(web, box, { droit: 1, genre: "net", donnees: () => etat.internet });
-    let bas = 5;
-    if (filaires.length) {
-      const r = remplir(filaires, 5, -kM, -1);
-      filaires.forEach((a, i) => { const n = N({ id: a.id, nom: a.nom, icone: icone(a), couleur: C.cable, appareil: a }, ...r.places[i]); L(box, n, { genre: "net", donnees: () => n.appareil }); });
-      bas = Math.max(bas, r.fin);
-    }
+
+    // À droite, le NAS (derrière son switch s'il en a un), ses disques et ses services ; à gauche, tout le reste
+    const poser = (a, s, k, o = {}) => {
+      const n = N({ id: a.id, nom: a.nom, icone: ICONES[a.icone] ? a.icone : "appareil", appareil: a, zone: a.lien === "wifi" || a.lien === "invite" ? a.lien : "",
+        couleur: a.lien === "invite" ? C.invite : a.lien === "wifi" ? C.wifi : a.lien === "radio" ? C.service : C.cable, ...o }, s, k);
+      return n;
+    };
+    const relier = (n, de) => L(de, n, { genre: n.zone ? "ondes" : "net", suppose: n.appareil.suppose, donnees: () => n.appareil });
+    let finDroite = 5, bas = 5;
     if (e.nas) {
-      const nas = N({ id: "nas", nom: e.nas.nom, icone: "nas", couleur: C.service, t: 0.85, h: 20, infra: 1, nas: e.nas }, 6, 2);
-      L(box, nas, { genre: "net", donnees: () => etat.nas });
-      const dq = remplir(e.nas.disques, 4, portrait ? 3 : 4, portrait ? 4 : 7);
-      e.nas.disques.forEach((d, i) => { const n = N({ id: "d:" + d.nom, nom: "Disque " + (i + 1), icone: "disque", couleur: C.disque, disque: d }, ...dq.places[i]); L(nas, n, { genre: "disque", donnees: () => ({ down: n.disque.ecriture, up: n.disque.lecture }) }); });
-      const sv = remplir(e.nas.services, 8, 1, kM, (s, k) => portrait ? false : k < 2);
-      e.nas.services.forEach((d, i) => { const n = N({ id: "s:" + d.nom, nom: d.nom, icone: ICONES[d.icone] ? d.icone : "serveur", couleur: d.couleur || C.service, service: d }, ...sv.places[i]); L(nas, n, { genre: "service", donnees: () => n.service }); });
-      bas = Math.max(bas, 7, e.nas.services.length ? sv.fin : 0, e.nas.disques.length ? dq.fin : 0);
+      const porte = parId.get(e.nas.parent);
+      if (porte) relier(poser(porte, 6, 0, { infra: 1 }), box);
+      const nas = N({ id: "nas", nom: e.nas.nom, icone: "nas", couleur: C.service, t: 0.85, h: 20, infra: 1, nas: e.nas }, 7, 2);
+      L(porte ? faits.get(porte.id) : box, nas, { genre: "net", suppose: e.nas.suppose, donnees: () => etat.nas });
+      const dq = remplir(e.nas.disques, 5, () => (portrait ? [3, 4] : [4, 7]));
+      e.nas.disques.forEach((d, i) => { const n = N({ id: "d:" + d.id, nom: d.nom, icone: "disque", couleur: C.disque, disque: d }, ...dq.places[i]); L(nas, n, { genre: "disque", donnees: () => ({ down: n.disque.ecriture, up: n.disque.lecture }) }); });
+      const sv = remplir(e.nas.services, portrait ? 10 : 9, () => (portrait ? [1, kM] : [2, kM]));
+      e.nas.services.forEach((d, i) => { const n = N({ id: "s:" + d.nom, nom: d.nom, icone: ICONES[d.icone] ? d.icone : "serveur", couleur: C.service, service: d }, ...sv.places[i]); L(nas, n, { genre: "service", donnees: () => null }); });
+      finDroite = Math.max(8, dq.fin, sv.fin); bas = porte ? 6 : 5;
     }
-    if (ondes.length) {
-      const s = bas + (bas % 2 ? 1 : 2) - (portrait ? 0 : 2 * (bas > 8)), k0 = portrait ? 0 : e.nas ? -4 : 0;
-      const ap = N({ id: "wifi", nom: "Wi-Fi", icone: "wifi", couleur: C.wifi, genre: "ondes", infra: 1 }, s, k0);
-      L(box, ap, { genre: "net", donnees: () => sommeWifi() });
-      const r = remplir(ondes, s + 1, portrait ? -kM : -kM - 1, portrait ? kM : e.nas ? 1 : kM);
-      ondes.forEach((a, i) => { const n = N({ id: a.id, nom: a.nom, icone: icone(a), couleur: a.lien === "invite" ? C.invite : C.wifi, appareil: a, zone: a.lien }, ...r.places[i]); L(ap, n, { genre: "ondes", donnees: () => n.appareil }); });
+    // Sous la partie droite, la place est libre : les rangées prennent toute la largeur
+    const bornes = (s) => (s > finDroite + 1 ? [-kM, kM] : [-kM, -1]);
+    const milieu = (s) => { const [a, b] = bornes(s), c = Math.round((a + b) / 2); return (c + s) % 2 ? c - 1 : c; };
+    const groupe = (de, liste) => {                                 // une passerelle ou un répéteur : posé seul, avec les siens en dessous, plus tard
+      const r = remplir(liste, bas + 1, bornes);
+      liste.forEach((a, i) => relier(poser(a, ...r.places[i]), de));
+      bas = Math.max(bas, r.fin);
+    };
+    const reste = () => vus.filter((a) => !faits.has(a.id) && !(e.nas && a.id === e.nas.id));
+    const aFamille = (a) => a.id !== e.nas?.parent && enfants(a.id).length > 1;
+    const simple = (a) => !aFamille(a), ondes = (a) => a.lien !== "cable";
+    const direct = (a) => a.parent === "livebox" || !parId.has(a.parent);
+    const fils = reste().filter((a) => simple(a) && !ondes(a) && (direct(a) || a.parent === e.nas?.parent));
+    if (fils.length) {
+      bas = 4; const r = remplir(fils, 5, (s) => [bornes(s)[0], -2]);
+      fils.forEach((a, i) => relier(poser(a, ...r.places[i]), faits.get(a.parent) || box)); bas = Math.max(6, r.fin);
     }
+    const air = reste().filter((a) => direct(a) && simple(a));
+    if (air.length) {
+      const s = bas + 2, ap = N({ id: "wifi", nom: "Wi-Fi", icone: "wifi", couleur: C.wifi, genre: "ondes", infra: 1, nombre: air.filter((a) => a.actif).length }, s, milieu(s));
+      L(box, ap, { genre: "net", donnees: () => etat.wifi }); bas = s;
+      groupe(ap, air);
+    }
+    for (let suite = reste(); suite.length; suite = reste()) {      // répéteurs, passerelles… puis ce qui est derrière eux
+      const chef = suite.find((a) => aFamille(a) && (direct(a) || faits.has(a.parent)));
+      if (!chef) { groupe(box, suite.filter((a) => !faits.has(a.id) && !faits.has(a.parent)).concat(suite.filter((a) => faits.has(a.parent)))); break; }
+      const s = bas + 2, n = poser(chef, s, milieu(s), { infra: 1, t: 0.62, zone: "" });
+      relier(n, faits.get(chef.parent) || faits.get("wifi") || box); bas = s;
+      const siens = reste().filter((a) => a.parent === chef.id && simple(a));
+      n.nombre = siens.filter((a) => a.actif).length; groupe(n, siens);
+    }
+    // Un appareil seul derrière un autre (les volets derrière leur passerelle) garde son vrai parent
+    for (const l of liens) if (l.a.appareil && faits.has(l.a.appareil.parent) && l.de.id !== l.a.appareil.parent && l.a.appareil.parent !== "livebox") { l.de = faits.get(l.a.appareil.parent); l.pts = route(l.de, l.a); }
     const xs = noeuds.map((n) => n.x), ys = noeuds.map((n) => n.y), m = 1.5;
     sol = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m];
     noeuds.sort((a, b) => a.x + a.y - b.x - b.y);
@@ -97,11 +117,6 @@
     p.push([xa, a.y], [xa, yv], [xv, yv], [xv, b.y], [b.x, b.y]);
     return p.filter((q, i) => !i || q[0] !== p[i - 1][0] || q[1] !== p[i - 1][1]);
   }
-  const sommeWifi = () => {
-    const w = etat.appareils.filter((a) => a.actif && (a.lien === "wifi" || a.lien === "invite") && a.down != null);
-    return w.length ? { down: w.reduce((s, a) => s + a.down, 0), up: w.reduce((s, a) => s + (a.up || 0), 0) } : { down: null, up: null };
-  };
-
   // ---------- projection et cadrage ----------
   const P = (x, y, z = 0) => [cam.x + (x - y) * cam.s, cam.y + (x + y) * ky * cam.s - (z * cam.s) / 24];
   function cadrer() {
@@ -130,11 +145,11 @@
     }
     c.lineJoin = "round";
     for (const l of liens) {
-      const mort = (l.a.appareil && !l.a.appareil.actif) || (l.a.service && !l.a.service.ok);
+      const mort = (l.a.appareil && !l.a.appareil.actif) || (l.a.service && l.a.service.ok === false);
       const col = l.genre === "disque" ? C.disque : l.genre === "service" ? C.service : l.genre === "ondes" ? l.a.couleur : C.cable;
       l.ecran = l.pts.map(([x, y]) => P(x, y)); l.cumul = [0];
       for (let i = 1; i < l.ecran.length; i++) l.cumul.push(l.cumul[i - 1] + Math.hypot(l.ecran[i][0] - l.ecran[i - 1][0], l.ecran[i][1] - l.ecran[i - 1][1]));
-      poly(c, l.ecran); c.setLineDash(l.genre === "ondes" || l.genre === "service" ? [2, 5] : []);
+      poly(c, l.ecran); c.setLineDash(l.suppose ? [7, 6] : l.genre === "ondes" || l.genre === "service" ? [2, 5] : []);
       c.lineCap = "round"; c.strokeStyle = (mort ? "#5b6b85" : col) + (l.genre === "ondes" || mort ? "50" : "70"); c.lineWidth = l.genre === "net" ? 2 : 1.6; c.stroke();
     }
     c.setLineDash([]);
@@ -158,17 +173,16 @@
   }
 
   function sousTitre(n) {
-    if (n.id === "internet") return etat.internet.enligne ? sens(etat.internet) : "hors ligne";
+    if (n.id === "internet") return etat.internet.enligne === false ? "hors ligne" : sens(etat.internet);
     if (n.id === "nas") return sens(n.nas);
-    if (n.id === "wifi") { const nbre = etat.appareils.filter((a) => a.actif && (a.lien === "wifi" || a.lien === "invite")).length; return `${nbre} appareil${nbre > 1 ? "s" : ""}`; }
-    return "";
+    return n.nombre != null ? appareils(n.nombre) : "";
   }
 
   function peindreObjets() {
     const c = cx.objets; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, larg, haut);
     const boites = [], dessins = [], hors = (r, l) => l.every((b) => r[0] >= b[2] || r[2] <= b[0] || r[1] >= b[3] || r[3] <= b[1]), libre = (r) => hors(r, boites);
     for (const n of noeuds) {
-      const mort = n.appareil ? !n.appareil.actif : n.service ? !n.service.ok : n.id === "internet" && !etat.internet.enligne;
+      const mort = n.appareil ? !n.appareil.actif : n.service ? n.service.ok === false : n.id === "internet" && etat.internet.enligne === false;
       const [x, y] = P(n.x, n.y), T = cam.s;
       n.px = x; n.py = y; n.r = Math.max(20, n.t * T * 1.1);
       if (n.id === choisi) { c.beginPath(); c.ellipse(x, y, T * (n.t + 0.55), T * (n.t + 0.55) * ky, 0, 0, 7); c.fillStyle = "#4db5ff33"; c.fill(); c.strokeStyle = C.down; c.lineWidth = 2; c.stroke(); }
@@ -188,20 +202,24 @@
       dessins.push([x - T * 0.38, n.haut + 1, x + T * 0.38, y]);
     }
     // Étiquettes : l'essentiel d'abord ; une étiquette qui n'a pas de place s'affiche en zoomant (le toucher marche toujours)
-    const rang = (n) => (n.id === choisi ? 0 : n.infra ? 1 : n.service && !n.service.ok ? 2 : n.appareil && !n.appareil.actif ? 4 : 3);
+    const rang = (n) => (n.id === choisi ? 0 : n.infra ? 1 : n.service?.ok === false ? 2 : n.appareil && !n.appareil.actif ? 4 : 3);
     c.textBaseline = "middle"; c.textAlign = "left";
     for (const n of [...noeuds].sort((a, b) => rang(a) - rang(b))) {
       const f = n.infra ? 13 : cam.s < 24 ? 10.5 : 12, st = sousTitre(n);
-      c.font = `600 ${f}px Roboto, system-ui, sans-serif`; let nom = court(n.nom, 26), w = c.measureText(nom).width;
+      c.font = `600 ${f}px Roboto, system-ui, sans-serif`; const val = n.appareil?.valeur ? " · " + n.appareil.valeur : "";
+      let nom = court(n.nom, 26) + val, w = c.measureText(nom).width;
       const place = n.infra || n.id === choisi ? 220 : 2 * PAS * cam.s - 14;      // la largeur jusqu'au voisin de la même rangée
-      for (let i = nom.length - 1; w > place && i > 3; i--) { nom = court(n.nom, i); w = c.measureText(nom).width; }
+      if (w > place && val) { nom = n.appareil.valeur; w = c.measureText(nom).width; }     // le dessin dit déjà de quel appareil il s'agit
+      for (let i = n.nom.length - 1; w > place && !val && i > 3; i--) { nom = court(n.nom, i); w = c.measureText(nom).width; }
       if (st) { c.font = `${f - 1}px Roboto, system-ui, sans-serif`; w = Math.max(w, c.measureText(st).width); }
       const lw = w + 13, lh = st ? f * 2.9 : f + 6, bas = n.py + n.t * cam.s * ky + 4;
-      const essais = [[n.px - lw / 2, n.haut - lh - 2], [n.px - lw / 2, bas], [n.px + n.t * cam.s + 5, n.py - lh / 2], [n.px - n.t * cam.s - 5 - lw, n.py - lh / 2]].slice(0, n.infra ? 4 : 2);
-      const places = essais.map(([x, y]) => { const X = Math.max(3, Math.min(larg - lw - 3, x)); return [X, y, X + lw, y + lh]; }).filter(libre);
-      const ici = (n.infra && places.find((r) => hors(r, dessins))) || places[0];          // de préférence sans cacher un dessin
+      const dessus = [n.px - lw / 2, n.haut - lh - 2], dessous = [n.px - lw / 2, bas], cotes = [[n.px - n.t * cam.s - 7 - lw, n.py - lh / 2], [n.px + n.t * cam.s + 7, n.py - lh / 2]];
+      const essais = n.nombre != null ? [dessus, ...cotes] : n.infra ? [dessus, dessous, ...cotes] : [dessus, dessous];
+      const places = essais.filter((p) => !cotes.includes(p) || (p[0] > 0 && p[0] + lw < larg)).map(([x, y]) => { const X = Math.max(3, Math.min(larg - lw - 3, x)); return [X, y, X + lw, y + lh]; }).filter(libre);
+      // L'essentiel évite les dessins ; un appareil est nommé au-dessus de lui, ou en dessous si rien d'autre n'y est
+      const libres = places.filter((r) => hors(r, dessins)), ici = n.infra ? libres[0] || places[0] : places.find((r) => r[1] === dessus[1]) || libres[0];
       if (!ici) continue;
-      boites.push(ici); const [x, y] = ici, panne = n.service && !n.service.ok, absent = n.appareil && !n.appareil.actif;
+      boites.push(ici); const [x, y] = ici, panne = n.service?.ok === false, absent = n.appareil && !n.appareil.actif;
       c.beginPath(); c.roundRect(x, y, lw, lh, 4); c.fillStyle = "#0b1424e0"; c.fill();
       if (n.infra) { c.strokeStyle = "#34496e"; c.lineWidth = 1; c.stroke(); }
       c.fillStyle = panne ? C.panne : absent ? "#5b6b85" : n.couleur; c.fillRect(x + 3, y + 3, 2.5, lh - 6);
@@ -223,7 +241,7 @@
     for (const l of liens) {
       if (!l.ecran) continue;
       const d = l.donnees() || {}, tot = l.cumul.at(-1), col = l.genre === "disque" ? C.disque : l.a.zone === "invite" ? C.invite : null;
-      const voies = l.genre === "service" ? [["a", d.ok && d.connexions ? 0.28 : 0, C.service, 1]] : [["d", force(d.down), col || C.down, 1], ["u", force(d.up), col || C.up, -1]];
+      const voies = [["d", force(d.down), col || C.down, 1], ["u", force(d.up), col || C.up, -1]];
       l.v ||= {};
       for (const [k, cible, couleur, dir] of voies) {
         const v = (l.v[k] ||= { f: 0, p: Math.random() * 40 });
@@ -256,37 +274,42 @@
   // ---------- fiche et liste ----------
   const ligne = (a, b) => { const d = document.createElement("div"); d.className = "l"; for (const t of [a, b]) { const s = document.createElement("span"); s.textContent = t; d.append(s); } return d; };
   function lignes(n) {
+    const quand = (d) => (d.mesure ? [["Mesuré à", heure(d.mesure)]] : []);
     if (n.appareil) {
       const a = n.appareil, o = [];
+      if (a.lien === "radio") return a.infos;
       if (!a.actif) o.push(["Absent", a.vu ? "vu le " + new Date(a.vu).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : ""]);
-      else if (a.partage) o.push([`Prise partagée par ${a.partage.appareils} appareils`, sens(a.partage)]);
-      else o.push(["Débit", a.down == null ? "non mesuré" : sens(a)]);
-      o.push([{ cable: "Câble", wifi: "Wi-Fi", invite: "Wi-Fi invité", autre: "Liaison inconnue" }[a.lien], a.ip || ""]);
-      if (a.services?.length) o.push(["Utilise en ce moment", a.services.join(", ")]);
-      return o;
+      else if (a.deduit) o.push(["Débit de cette prise de la box", sens(a)]);
+      else o.push([a.releve_lent ? "Débit (relevé toutes les 30 s)" : "Débit", a.down == null ? "non mesuré" : sens(a)]);
+      const chef = noeuds.find((x) => x.id === a.parent);
+      o.push([LIENS[a.lien] + (a.bande ? " " + a.bande : ""), a.ip || ""], ["Branché sur", (chef ? chef.nom : "Livebox") + (a.suppose ? " (supposé)" : "")]);
+      if (a.deduit) o.push(["Switch", "déduit : la box ne le voit pas"]);
+      return [...o, ...a.infos, ...(a.actif ? quand(a) : [])];
     }
-    if (n.service) return [["État", n.service.ok ? "en marche" : "ne répond pas"], ["Activité", connexions(n.service.connexions)], ...(n.service.port ? [["Port", String(n.service.port)]] : [])];
-    if (n.disque) return [["Lecture", octets(n.disque.lecture)], ["Écriture", octets(n.disque.ecriture)]];
-    if (n.id === "nas") return [["Débit", sens(n.nas)], ["Processeur", n.nas.cpu == null ? "–" : n.nas.cpu + " %"], ["Mémoire", n.nas.ram == null ? "–" : n.nas.ram + " %"]];
-    if (n.id === "wifi") return [["Débit de tout le Wi-Fi", sens(sommeWifi())], ["Connectés", sousTitre(n)]];
-    const i = etat.internet; return [["Internet", i.enligne ? "en ligne" : "hors ligne"], ["Débit", sens(i)], ["Temps de réponse", i.latence == null ? "–" : i.latence + " ms"]];
+    if (n.service) return [["État", n.service.ok == null ? "inconnu" : n.service.ok ? "en marche" : "ne répond pas"], ["Port", String(n.service.port)]];
+    if (n.disque) return [["Lecture", octets(n.disque.lecture)], ["Écriture", octets(n.disque.ecriture)], ...n.disque.infos];
+    if (n.id === "nas") return [["Débit", sens(n.nas)], ...n.nas.infos, ...quand(n.nas)];
+    if (n.id === "wifi") return [["Débit de tout le Wi-Fi", sens(etat.wifi)], ["Connectés à la box", appareils(n.nombre)], ...quand(etat.wifi)];
+    const i = etat.internet; return [["Internet", i.enligne == null ? "état inconnu" : i.enligne ? "en ligne" : "hors ligne"], ["Débit", sens(i)], ["Temps de réponse", i.latence == null ? "–" : i.latence + " ms"], ...quand(i)];
   }
+  const LIENS = { cable: "Câble", wifi: "Wi-Fi", invite: "Wi-Fi invité", radio: "Radio", autre: "Liaison inconnue" };
   function fiche() {
     const n = noeuds.find((x) => x.id === choisi), h = $("fiche").querySelector("h2"), d = $("fiche").querySelector("div");
     if (n) { h.textContent = n.nom; d.replaceChildren(...lignes(n).map((l) => ligne(...l))); return; }
-    const top = etat.appareils.filter((a) => a.actif && a.down != null).sort((a, b) => b.down + b.up - a.down - a.up).slice(0, 3);
+    const parents = new Set(etat.appareils.map((a) => a.parent));      // un répéteur répéterait le débit des siens
+    const top = etat.appareils.filter((a) => a.actif && !a.deduit && !parents.has(a.id) && a.down != null).sort((a, b) => b.down + b.up - a.down - a.up).slice(0, 3);
     h.textContent = "Les plus actifs en ce moment";
-    d.replaceChildren(...(top.length ? top.map((a) => ligne(a.nom, sens(a))) : [ligne(etat.source === "livebox" ? "Mesure en cours…" : "Débits non mesurés", "")]));
+    d.replaceChildren(...(top.length ? top.map((a) => ligne(a.nom, sens(a))) : [ligne("Débits non mesurés", "")]));
   }
   function choisir(id) { choisi = id; repeindre(); fiche(); }
 
   function liste() {
     if ($("liste").hidden) return;
     const q = $("cherche").value.trim().toLocaleLowerCase("fr"), ul = $("liste").querySelector("ul"), y = ul.scrollTop, foyer = document.activeElement?.dataset?.id;
-    ul.replaceChildren(...etat.appareils.filter((a) => (a.nom + " " + a.ip).toLocaleLowerCase("fr").includes(q)).sort((a, b) => b.actif - a.actif).map((a) => {
+    ul.replaceChildren(...etat.appareils.filter((a) => (a.nom + " " + a.ip + (a.lien === "radio" ? a.infos.join(" ") : "")).toLocaleLowerCase("fr").includes(q)).sort((a, b) => b.actif - a.actif).map((a) => {
       const li = document.createElement("li"), b = document.createElement("button"), s = document.createElement("small");
       b.dataset.id = a.id; b.append(a.nom, document.createElement("br"), s); li.className = a.actif ? "" : "absent";
-      s.textContent = [a.actif ? null : "Absent", { cable: "Câble", wifi: "Wi-Fi", invite: "Invité" }[a.lien], a.ip, a.down != null ? sens(a) : null].filter(Boolean).join(" · ");
+      s.textContent = [a.actif ? null : "Absent", LIENS[a.lien], a.ip, a.down != null ? sens(a) : null].filter(Boolean).join(" · ");
       b.onclick = () => { if (!a.actif && !absents) basculerAbsents(); ouvrirListe(false); choisir(a.id); }; li.append(b); return li;
     }));
     ul.scrollTop = y; if (foyer) ul.querySelector(`[data-id="${CSS.escape(foyer)}"]`)?.focus({ preventScroll: true });
@@ -300,7 +323,7 @@
   // ---------- arrivée des données ----------
   function appliquer(e) {
     etat = e;
-    const nouveau = JSON.stringify([absents, e.internet.modele, e.appareils.map((a) => [a.id, a.actif, a.lien, a.nom, a.icone]), e.nas && [e.nas.nom, e.nas.disques.map((d) => d.nom), e.nas.services.map((s) => s.nom)]]);
+    const nouveau = JSON.stringify([absents, e.internet.modele, e.appareils.map((a) => [a.id, a.actif, a.lien, a.nom, a.icone, a.parent, a.suppose]), e.nas && [e.nas.nom, e.nas.parent, e.nas.disques.map((d) => d.id), e.nas.services.map((s) => s.nom)]]);
     if (nouveau !== plan) {
       plan = nouveau;
       if (larg) { const v = new Map(liens.map((l) => [l.a.id, l.v])); construire(); for (const l of liens) l.v = v.get(l.a.id); if (ajuste) cadrer(); }
@@ -309,7 +332,7 @@
       for (const n of noeuds) {
         if (n.appareil) n.appareil = m.get(n.id);
         if (n.nas) n.nas = e.nas;
-        if (n.disque) n.disque = e.nas.disques.find((d) => "d:" + d.nom === n.id);
+        if (n.disque) n.disque = e.nas.disques.find((d) => "d:" + d.id === n.id);
         if (n.service) n.service = e.nas.services.find((s) => "s:" + s.nom === n.id);
       }
     }
@@ -319,11 +342,12 @@
   }
   function message(t) { $("message").hidden = !t; $("message").textContent = t || ""; }
   function pied() {
-    const age = Date.now() / 1000 - (etat?.heure || 0), h = etat && new Date(etat.heure * 1000).toLocaleTimeString("fr-FR");
-    $("pied").textContent = !etat ? "Connexion…" : !etat.liste_ok ? "Liste des appareils indisponible" : `${etat.appareils.filter((a) => a.actif).length} appareils connectés · ${age > 15 ? "figé depuis " : "à jour à "}${h}`;
+    if (!etat) { $("pied").textContent = "Pas encore de données"; return; }
+    const n = etat.appareils.filter((a) => a.actif && !a.deduit).length + (etat.nas ? 1 : 0), t = etat.debits_a, age = Date.now() / 1000 - t;
+    $("pied").textContent = appareils(n) + " en ligne · " + (!t ? "débits non mesurés" : age > 45 ? `figé depuis ${heure(t)}` : `débits de ${heure(t)}`);
   }
   const tirer = enExemple ? async () => exemple() : async () => {
-    const r = await fetch("api/etat", { signal: AbortSignal.timeout(10000) });
+    const r = await fetch("api/etat", { signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(r.status); return r.json();
   };
   async function releve() {
@@ -331,8 +355,7 @@
     if (!document.hidden) {
       try {
         const e = await tirer();
-        if (e.pret) { suite = e.intervalle; appliquer(e); message(e.erreurs.join(" · ")); } else { suite = 0.5; message("Première mesure en cours…"); }
-        recu = Date.now();
+        suite = e.intervalle || 5; message(e.erreurs.join(" · ")); if (e.pret) appliquer(e);
       } catch { message("Le serveur de la carte ne répond pas. Nouvel essai en cours."); }
       pied();
     }

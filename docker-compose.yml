@@ -3,7 +3,7 @@ services:
     build: .
     container_name: reseau
     restart: unless-stopped
-    # Réseau de l'hôte : la carte lit le trafic et les connexions du NAS lui-même (aucun droit particulier demandé)
+    # Réseau de l'hôte : la carte joint allinone en 127.0.0.1, sans sortir du NAS
     network_mode: host
     env_file: .env
     environment:

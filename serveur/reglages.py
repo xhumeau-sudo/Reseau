@@ -1,4 +1,4 @@
-"""Réglages : variables d'environnement (.env) pour les accès, config.json pour les noms et les services."""
+"""Réglages : .env pour les accès, config/config.json (facultatif) pour les noms et les icônes."""
 import json
 import logging
 import os
@@ -7,23 +7,22 @@ from pathlib import Path
 log = logging.getLogger("reseau")
 
 
+def _fiches(d) -> dict:
+    return {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+
+
 class Reglages:
     def __init__(self, env=None, fichier: Path | None = None):
         e = os.environ if env is None else env
         self.port = int(e.get("PORT") or 18120)
-        self.code = e.get("CODE_ACCES", "")
-        self.livebox_hote = e.get("LIVEBOX_HOST") or "192.168.1.1"
-        self.livebox_mdp = e.get("LIVEBOX_PASSWORD", "")
-        self.maison_url = e.get("MAISON_URL", "")
-        self.maison_code = e.get("MAISON_CODE", "")
+        self.code_acces = e.get("CODE_ACCES", "")
+        self.maison_url = e.get("MAISON_URL") or "http://127.0.0.1:8080"
+        self.code_carte = e.get("CARTE_CODE", "").strip()
         self.intervalle = min(30.0, max(1.0, float(e.get("INTERVALLE") or 2)))
         c = self._config(fichier or Path(e.get("CONFIG") or "config/config.json"))
         self.titre = c.get("titre") or "Réseau en direct"
-        self.nas = c.get("nas", True) is not False
         self.nas_nom = c.get("nas_nom") or ""
-        self.services = [s for s in c.get("services", []) if s.get("nom") and str(s.get("port", "")).isdigit()]
-        self.appareils = {(k.upper().replace("-", ":") if k.count(":") == 5 or k.count("-") == 5 else k): v
-                          for k, v in c.get("appareils", {}).items() if isinstance(v, dict)}
+        self.services, self.appareils = _fiches(c.get("services")), _fiches(c.get("appareils"))
 
     @staticmethod
     def _config(f: Path) -> dict:

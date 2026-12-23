@@ -68,6 +68,5 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     r = Reglages()
     releve = Releve(r)
-    releve.demarrer()
     logging.info("Carte du réseau : http://<adresse du NAS>:%s", r.port)
-    ThreadingHTTPServer(("0.0.0.0", r.port), fabrique(releve, r.code)).serve_forever()
+    ThreadingHTTPServer(("0.0.0.0", r.port), fabrique(releve, r.code_acces)).serve_forever()

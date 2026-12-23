@@ -22,7 +22,7 @@ button[aria-pressed=true], button[aria-expanded=true] { border-color: #4db5ff; b
 #b-vue { margin-left: auto; }
 section { margin: 4px 16px 0; padding: 10px 14px; border: 1px solid var(--bord); border-radius: 12px; background: var(--carte); }
 h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--doux); }
-#fiche > div { min-height: 63px; }
+#fiche > div { min-height: 63px; max-height: 108px; overflow-y: auto; }
 .l { display: flex; gap: 10px; justify-content: space-between; font-variant-numeric: tabular-nums; }
 .l span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .l span:last-child { flex: none; color: var(--doux); }
@@ -35,4 +35,4 @@ h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--doux); }
 body.liste nav { position: fixed; z-index: 3; right: 0; bottom: 10px; }
 body.liste nav button:not(#b-liste) { display: none; }
 footer { padding: 6px 16px 10px; font-size: 13px; color: var(--doux); }
-@media (min-width: 900px) { #fiche > div { min-height: 0; display: flex; gap: 8px 40px; } }
+@media (min-width: 900px) { #fiche > div { min-height: 0; display: flex; flex-wrap: wrap; gap: 4px 36px; } }

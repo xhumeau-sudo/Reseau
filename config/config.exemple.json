@@ -1,12 +1,12 @@
 {
   "titre": "Réseau en direct",
   "nas_nom": "NAS",
-  "services": [
-    {"nom": "DSM", "port": 5000, "icone": "serveur"},
-    {"nom": "Fichiers", "port": 445, "icone": "dossier"}
-  ],
+  "services": {
+    "Jellyfin": {"nom": "Films", "icone": "film"},
+    "SearXNG": {"masquer": true}
+  },
   "appareils": {
-    "AA:BB:CC:DD:EE:FF": {"nom": "Imprimante du bureau", "icone": "imprimante"},
-    "nom-donne-par-la-livebox": {"masquer": true}
+    "192.168.1.200": {"nom": "Imprimante du bureau", "icone": "imprimante"},
+    "nom-donne-par-la-livebox": {"nom": "Console", "icone": "console"}
   }
 }

@@ -4,146 +4,136 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import mock
 
-from serveur import maison, nas
-from serveur.debit import TOUR, Debit
-from serveur.livebox import ErreurLivebox, Livebox, lien
+from serveur import maison
 from serveur.reglages import Reglages
 from serveur.releve import Releve
 
-DEVS = [
-    {"Key": "aa:00:00:00:00:01", "Name": "PC", "Active": True, "Layer2Interface": "eth1", "IPAddress": "192.168.1.20"},
-    {"Key": "aa:00:00:00:00:02", "Name": "TV", "Active": True, "Layer2Interface": "eth2", "IPAddress": "192.168.1.21"},
-    {"Key": "aa:00:00:00:00:03", "Name": "Console", "Active": True, "Layer2Interface": "eth2"},
-    {"Key": "aa:00:00:00:00:04", "Name": "Tel", "Active": True, "Layer2Interface": "vap5g0priv0"},
-    {"Key": "aa:00:00:00:00:05", "Name": "Vieux", "Active": False, "Layer2Interface": "vap5g0priv0"},
-    {"Key": "pas-une-mac", "Name": "?"},
-]
-INTF = {"veip0": {"FriendlyName": "WAN_GPON"}, "eth1": {"Alias": "Eth"}, "eth2": {"Alias": "Eth"},
-        "vap5g0priv0": {"Alias": "WiFi", "FriendlyName": "5GHz"}, "muet": {"Alias": "WiFi", "FriendlyName": "6GHz"}}
+A = "2026-01-01T12:00:00+01:00"
+CODE = "code-de-test-pour-la-carte-0123456789"
+REP = "mac:02:00:00:00:00:09"
 
 
-class FausseLivebox(BaseHTTPRequestHandler):
-    octets = 0
-    connexions = 0
-    expire = False
-
-    def do_POST(self):
-        c = type(self)
-        q = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        s, m = q["service"], q["method"]
-        if m == "createContext":
-            c.connexions += 1
-            ok = q["parameters"]["password"] == "bon"
-            return self.rep({"status": 0, "data": {"contextID": "ctx"}} if ok else {"status": 1})
-        if c.expire:
-            c.expire = False
-            return self.rep({"result": {"status": None, "errors": [{"error": 196618}]}})
-        n = c.octets
-        r = {"Devices": DEVS, "HomeLan.Interface": INTF, "NeMo.Intf.veip0": {"RxBytes": n * 3, "TxBytes": n},
-             "NeMo.Intf.eth1": {"RxBytes": n, "TxBytes": n * 2}, "NeMo.Intf.eth2": {"RxBytes": n, "TxBytes": n},
-             "NeMo.Intf.vap5g0priv0": [{"MACAddress": "AA:00:00:00:00:04", "TxBytes": n * 5, "RxBytes": n}]}.get(s)
-        if s == "NMC":
-            return self.rep({"result": {"status": True, "data": {"LinkState": "up", "ConnectionState": "Bound"}}})
-        if s == "DeviceInfo":
-            return self.rep({"result": {"status": {"ProductClass": "Livebox 6"}}})
-        return self.rep({"result": {"status": r}} if r is not None else {"result": {"errors": [{"error": 1}]}})
-
-    def rep(self, d):
-        b = json.dumps(d).encode()
-        self.send_response(200)
-        self.send_header("Content-Length", str(len(b)))
-        self.end_headers()
-        self.wfile.write(b)
-
-    def log_message(self, *a):
-        pass
+def m(v):
+    return {"v": v, "a": A if v is not None else None}
 
 
-class DebitTest(unittest.TestCase):
-    def test_debit_simple_et_premiere_mesure_inconnue(self):
-        d = Debit()
-        self.assertIsNone(d.ajouter(1000, 10))
-        self.assertEqual(d.ajouter(3000, 12), 1000)
-
-    def test_compteur_qui_repasse_par_zero(self):
-        d = Debit()
-        d.ajouter(TOUR - 500, 0)
-        self.assertEqual(d.ajouter(500, 1), 1000)
-
-    def test_compteur_fige_un_instant_puis_vraiment_a_l_arret(self):
-        d = Debit()
-        d.ajouter(0, 0)
-        d.ajouter(2000, 2)
-        self.assertEqual(d.ajouter(2000, 4), 1000)
-        self.assertEqual(d.ajouter(2000, 9), 0)
-
-    def test_remise_a_zero_n_est_pas_un_debit(self):
-        d = Debit()
-        d.ajouter(TOUR * 5, 0)
-        self.assertIsNone(d.ajouter(10, 2))
+def appareil(ident, **k):
+    d = {"id": ident, "nom": ident, "type": "inconnu", "type_source": None, "piece": None, "ip": None, "mac": ident.removeprefix("mac:"),
+         "connecte": m(True), "derniere_connexion": None, "invite": False, "equipement_reseau": False,
+         "lien": {"type": "wifi_5", "port": "vap5", "signal_dbm": m(None)}, "parent": "livebox", "parent_statut": "confirme",
+         "debit": {"descendant_bps": m(None), "montant_bps": m(None), "source": None}, "en_ligne_allinone": m(None), "mesures": {}}
+    return {**d, **k}
 
 
-class LiveboxTest(unittest.TestCase):
+def cable(port="ETH0"):
+    return {"type": "cable", "port": port, "signal_dbm": m(None)}
+
+
+def carte(**k):
+    volet = {"type": "volet", "mac": None, "connecte": m(None), "en_ligne_allinone": m(True), "parent": "allinone:passerelle",
+             "lien": {"type": "radio", "port": None, "signal_dbm": m(None)}}
+    return {
+        "format": 1, "genere_a": A,
+        "sources": {"compteurs": {"quoi": "débits", "derniere": A, "a_jour": True}, "ping": {"quoi": "ping", "derniere": None, "a_jour": False}},
+        "internet": {"connecte": m(True), "type_lien": m("x"), "ping_ms": m(4), "descendant_bps": m(8000), "montant_bps": m(None)},
+        "livebox": {"id": "livebox", "modele": "Livebox", "interfaces": [
+            {"id": "vap5", "nom": "5", "type": "wifi", "descendant_bps": m(80), "montant_bps": m(8)},
+            {"id": "vap2", "nom": "2", "type": "wifi", "descendant_bps": m(None), "montant_bps": m(8)},
+            {"id": "ETH0", "nom": "eth", "type": "cable", "descendant_bps": m(800), "montant_bps": m(1600)}]},
+        "appareils": [
+            appareil("mac:02:00:00:00:00:01", nom="Tel", type="telephone", ip="192.0.2.5",
+                     debit={"descendant_bps": m(800), "montant_bps": m(80), "source": "compteurs_wifi"}),
+            appareil("mac:02:00:00:00:00:02", nom="Galaxy-Tab", type="telephone", connecte=m(False), invite=True),
+            appareil(REP, nom="Rep", type="repeteur", lien=cable(), parent="suppose:switch-ETH0", parent_statut="suppose"),
+            appareil("mac:02:00:00:00:00:03", nom="Prise", type="prise", parent=REP, mesures={"puissance_w": m(7.5), "allumee": m(True)}),
+            appareil("suppose:switch-ETH0", nom="Switch", type="switch", mac=None, lien=cable(), connecte=m(None), parent_statut="suppose"),
+            appareil("allinone:nas", nom="Mon NAS", type="nas", lien=cable(), parent="suppose:switch-ETH0", parent_statut="suppose"),
+            appareil("allinone:passerelle", nom="Boîtier", type="passerelle"),
+            appareil("allinone:v1", **{**volet, "nom": "Salon", "mesures": {"ouverture_pct": m(25), "position": "supposee"}}),
+            appareil("allinone:v2", **{**volet, "nom": "Bureau", "mesures": {"ouverture_pct": m(0), "position": "confirmee"}})],
+        "nas": {"id": "allinone:nas", "modele": "DS", "processeur_pct": m(5), "memoire_pct": m(None), "temperature_c": m(30),
+                "reseau": [{"interface": "eth0", "descendant_bps": m(16), "montant_bps": m(8)}, {"interface": "eth1", "descendant_bps": m(None), "montant_bps": m(0)}],
+                "disques": [{"id": "sata1", "nom": "Drive 1", "etat": m("normal"), "temperature_c": m(25), "lecture_octets_s": m(10), "ecriture_octets_s": m(None)}],
+                "volumes": [{"nom": "Volume 1", "total_octets": m(200), "utilise_octets": m(50)}],
+                "services": [{"nom": "Jellyfin", "port": 1, "en_marche": m(True)}, {"nom": "Autre", "port": 2, "en_marche": m(False)}], "conteneurs": []}, **k}
+
+
+def reglages(**conf):
+    with TemporaryDirectory() as d:
+        f = Path(d) / "c.json"
+        f.write_text(json.dumps(conf), encoding="utf-8")
+        return Reglages({"CARTE_CODE": CODE}, f)
+
+
+class TraductionTest(unittest.TestCase):
     def setUp(self):
-        FausseLivebox.octets = FausseLivebox.connexions = 0
-        FausseLivebox.expire = False
-        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), FausseLivebox)
-        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
-        self.hote = f"127.0.0.1:{self.srv.server_port}"
+        self.e = maison.traduire(carte(), reglages())
+        self.a = {a["nom"]: a for a in self.e["appareils"]}
 
-    def tearDown(self):
-        self.srv.shutdown()
-        self.srv.server_close()
+    def test_debits_en_octets_et_inconnu_jamais_zero(self):
+        self.assertEqual((self.e["internet"]["down"], self.e["internet"]["up"]), (1000, None))
+        self.assertEqual((self.a["Tel"]["down"], self.a["Tel"]["up"]), (100, 10))
+        self.assertIsNone(self.a["Rep"]["down"])
+        self.assertEqual((self.e["wifi"]["down"], self.e["wifi"]["up"]), (10, 2))
 
-    def test_releve_complet(self):
-        t = [100.0]
-        r = Releve(Reglages({}, Path("absent")), Livebox(self.hote, "bon"), lambda: t[0])
-        with mock.patch("serveur.releve.latence", return_value=9), mock.patch.object(nas, "carte_principale", return_value=""):
-            r.relever()
-            FausseLivebox.octets, t[0] = 2000, 102.0
-            e = r.relever()
-        a = {x["nom"]: x for x in e["appareils"]}
-        self.assertEqual(sorted(a), ["Console", "PC", "TV", "Tel", "Vieux"])
-        self.assertEqual((e["internet"]["down"], e["internet"]["up"]), (3000, 1000))
-        self.assertEqual((a["PC"]["down"], a["PC"]["up"]), (2000, 1000))
-        self.assertEqual((a["Tel"]["down"], a["Tel"]["up"]), (5000, 1000))
-        self.assertIsNone(a["TV"]["down"], "deux appareils sur la même prise : débit jamais attribué à un seul")
-        self.assertEqual(a["TV"]["partage"], {"appareils": 2, "down": 1000, "up": 1000})
-        self.assertIsNone(a["Vieux"]["down"])
-        self.assertNotIn("AA:00:00", json.dumps(e).upper(), "aucune adresse MAC ne sort")
-        self.assertEqual(e["erreurs"], [])
+    def test_aucune_adresse_mac_ne_sort(self):
+        self.assertNotIn("02:00:00", json.dumps(self.e))
 
-    def test_session_expiree_reconnectee(self):
-        b = Livebox(self.hote, "bon")
-        b.appareils()
-        FausseLivebox.expire = True
-        self.assertEqual(len(b.appareils()), 5)
-        self.assertEqual(FausseLivebox.connexions, 2)
+    def test_parents(self):
+        self.assertEqual(self.a["Tel"]["parent"], "livebox")
+        self.assertEqual(self.a["Prise"]["parent"], self.a["Rep"]["id"])
+        self.assertEqual((self.a["Rep"]["parent"], self.a["Rep"]["suppose"]), (self.a["Switch"]["id"], True))
 
-    def test_mauvais_mot_de_passe_dit_clairement(self):
-        with self.assertRaisesRegex(ErreurLivebox, "mot de passe"):
-            Livebox(self.hote, "faux").appareils()
+    def test_switch_suppose_visible_avec_le_debit_de_sa_prise(self):
+        s = self.a["Switch"]
+        self.assertEqual((s["actif"], s["deduit"], s["down"], s["up"]), (True, True, 100, 200))
 
-    def test_livebox_injoignable_garde_la_liste(self):
-        t = [0.0]
-        r = Releve(Reglages({}, Path("absent")), Livebox(self.hote, "bon"), lambda: t[0])
-        with mock.patch("serveur.releve.latence", return_value=None), mock.patch.object(nas, "carte_principale", return_value=""):
-            r.relever()
-            r.box.adresse = "http://127.0.0.1:1/ws"
-            t[0] = 20.0
-            e = r.relever()
-        self.assertEqual(len(e["appareils"]), 5)
-        self.assertTrue(any("injoignable" in x for x in e["erreurs"]))
+    def test_volets_en_une_seule_case(self):
+        v = self.a["2 volets"]
+        self.assertEqual(v["infos"], [["Bureau", "fermé"], ["Salon", "ouvert à 25 % (supposé)"]])
+        self.assertEqual((v["parent"], v["actif"]), (self.a["Boîtier"]["id"], True))
+
+    def test_nas_a_part(self):
+        n = self.e["nas"]
+        self.assertNotIn("Mon NAS", self.a)
+        self.assertEqual((n["nom"], n["down"], n["up"], n["parent"]), ("Mon NAS", 2, 1, self.a["Switch"]["id"]))
+        self.assertEqual(n["infos"], [["Processeur", "5 %"], ["Température", "30 °C"], ["Volume 1", "rempli à 25 %"]])
+        self.assertEqual((n["disques"][0]["lecture"], n["disques"][0]["ecriture"]), (10, None))
+        self.assertEqual([(s["nom"], s["ok"]) for s in n["services"]], [("Jellyfin", True), ("Autre", False)])
+
+    def test_mesures_lisibles(self):
+        self.assertEqual(self.a["Prise"]["infos"], [["Allumé", "oui"], ["Puissance", "7,5 W"]])
+        self.assertEqual(self.a["Prise"]["valeur"], "7,5 W")
+        self.assertEqual((self.a["Galaxy-Tab"]["icone"], self.a["Galaxy-Tab"]["lien"], self.a["Galaxy-Tab"]["actif"]), ("tablette", "invite", False))
+
+    def test_noms_personnels(self):
+        e = maison.traduire(carte(), reglages(appareils={"192.0.2.5": {"nom": "Mon tel"}, "Rep": {"masquer": True}}, services={"Autre": {"masquer": True}}))
+        noms = [a["nom"] for a in e["appareils"]]
+        self.assertIn("Mon tel", noms)
+        self.assertNotIn("Rep", noms)
+        self.assertEqual(len(e["nas"]["services"]), 1)
+
+    def test_source_essentielle_en_panne_dite(self):
+        c = carte()
+        c["sources"]["compteurs"]["a_jour"] = False
+        self.assertEqual(maison.traduire(c, reglages())["erreurs"], ["Pas de mesure récente : débits"])
+
+    def test_nas_inconnu(self):
+        c = carte(appareils=[])
+        c["nas"].update(modele=None, services=[])
+        self.assertIsNone(maison.traduire(c, reglages())["nas"])
 
 
 class FausseMaison(BaseHTTPRequestHandler):
+    reponse = (200, {})
+
     def do_GET(self):
-        ok = self.headers.get("Authorization") == "Bearer code" and self.path == "/api/network/devices"
-        b = json.dumps({"devices": [{"mac": "AA:00:00:00:00:01", "name": "Tel", "ip": "192.168.1.9", "active": True,
-                                     "kind": "wifi", "guest": True, "type": "", "last_seen": ""}]}).encode()
-        self.send_response(200 if ok else 401)
+        code, corps = type(self).reponse
+        if self.path != "/api/network/map" or self.headers.get("Authorization") != f"Bearer {CODE}":
+            code, corps = 401, {}
+        b = json.dumps(corps).encode()
+        self.send_response(code)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
@@ -152,47 +142,62 @@ class FausseMaison(BaseHTTPRequestHandler):
         pass
 
 
-class MaisonTest(unittest.TestCase):
-    def test_liste_par_maison_et_code_refuse(self):
+class LectureTest(unittest.TestCase):
+    def setUp(self):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), FausseMaison)
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
-        url = f"http://127.0.0.1:{srv.server_port}"
-        d = maison.appareils(url, "code")[0]
-        self.assertEqual((d["nom"], d["lien"], d["actif"]), ("Tel", "invite", True))
-        with self.assertRaisesRegex(maison.ErreurMaison, "code d'accès"):
-            maison.appareils(url, "faux")
+        self.url = f"http://127.0.0.1:{srv.server_port}"
+        FausseMaison.reponse = (200, carte())
+
+    def test_bon_code(self):
+        self.assertEqual(maison.lire(self.url, CODE)["format"], 1)
+
+    def test_erreurs_dites_clairement(self):
+        for code, reponse, texte in (("", (200, {}), "absent"), ("faux", (200, {}), "refuse le code"), (CODE, (403, {}), "refuse cette adresse"),
+                                     (CODE, (404, {}), "12.60"), (CODE, (500, {}), "erreur 500"), (CODE, (200, {"format": 2}), "changé de format")):
+            FausseMaison.reponse = reponse
+            with self.assertRaisesRegex(maison.ErreurMaison, texte):
+                maison.lire(self.url, code)
+        with self.assertRaisesRegex(maison.ErreurMaison, "injoignable"):
+            maison.lire("http://127.0.0.1:1", CODE)
 
 
-class DiversTest(unittest.TestCase):
-    def test_lien(self):
-        self.assertEqual(lien({"Layer2Interface": "eth0"}), "cable")
-        self.assertEqual(lien({"Layer2Interface": "vap2g0guest0"}), "invite")
-        self.assertEqual(lien({"Layer2Interface": "wl0"}), "wifi")
-        self.assertEqual(lien({}), "autre")
+class ReleveTest(unittest.TestCase):
+    def test_plusieurs_ecrans_une_seule_lecture_puis_dernier_etat_garde(self):
+        t, n, panne = [0.0], [], []
 
-    def test_proc_du_nas(self):
-        with TemporaryDirectory() as d, mock.patch.object(nas, "PROC", Path(d)):
-            (Path(d) / "net").mkdir()
-            (Path(d) / "net/tcp").write_text(
-                "sl local rem st\n0: 00000000:1F90 00000000:0000 0A\n1: 0A01A8C0:1F90 1401A8C0:C000 01\n"
-                "2: 0100007F:1F90 0100007F:C001 01\n")
-            (Path(d) / "net/tcp6").write_text(
-                "sl local rem st\n0: 0000000000000000FFFF00000A01A8C0:01BD 0000000000000000FFFF00001501A8C0:C000 01\n")
-            (Path(d) / "diskstats").write_text("8 0 sata1 1 0 10 0 1 0 20 0 0 0 0\n8 1 sata1p1 1 0 10 0 1 0 20 0 0 0 0\n")
-            ecoute, qui, n = nas.connexions()
-            self.assertEqual(ecoute, {8080})
-            self.assertEqual(qui, {8080: {"192.168.1.20"}, 445: {"192.168.1.21"}})
-            self.assertEqual(n, {8080: 1, 445: 1})
-            self.assertEqual(nas.octets_disques(), {"sata1": (5120, 10240)})
+        def lire(url, code):
+            n.append(1)
+            if panne:
+                raise maison.ErreurMaison("allinone injoignable")
+            return carte()
+        r = Releve(reglages(), lire, lambda: t[0])
+        for _ in range(5):
+            self.assertEqual(r.etat()["erreurs"], [])
+        self.assertEqual(len(n), 1)
+        t[0] = 5.0
+        panne.append(1)
+        e = r.etat()
+        self.assertEqual((e["pret"], e["erreurs"], len(e["appareils"])), (True, ["allinone injoignable"], 7))
 
+    def test_jamais_lu(self):
+        def lire(url, code):
+            return {"format": 1}
+        with self.assertLogs("reseau", "ERROR"):
+            e = Releve(reglages(), lire).etat()
+        self.assertFalse(e["pret"])
+        self.assertIn("inattendue", e["erreurs"][0])
+
+
+class ReglagesTest(unittest.TestCase):
     def test_config_abimee_ignoree(self):
         with TemporaryDirectory() as d:
             f = Path(d) / "c.json"
             f.write_text("{pas du json")
             with self.assertLogs("reseau", "ERROR"):
-                self.assertEqual(Reglages({}, f).services, [])
+                self.assertEqual(Reglages({}, f).services, {})
 
 
 if __name__ == "__main__":
