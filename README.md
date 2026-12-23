@@ -56,7 +56,7 @@ portail le donne à la carte pour l'afficher.
 ## Afficher la carte dans une autre appli
 
 L'appli (allinone, HomeAdmin) la montre dans un cadre (`iframe`) dont l'adresse est chez elle, par exemple `/api/carte-reseau/?integre`.
-Son serveur va chercher chaque fichier sur `http://127.0.0.1:18120/…` avec `Authorization: Bearer <CODE_ACCES>` : le navigateur ne
+Son serveur va chercher chaque fichier sur `http://127.0.0.1:18120/…` avec `Authorization: Bearer <CARTE_CODE>` : le navigateur ne
 voit jamais le code, et la carte n'a pas besoin d'être ouverte ailleurs que sur le NAS.
 
 - L'adresse du cadre finit par `/` (avant le `?`) : toutes les adresses de la page sont relatives.

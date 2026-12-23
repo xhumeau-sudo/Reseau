@@ -16,6 +16,6 @@ services:
       CONFIG: /reglages/config.json
       TZ: Europe/Paris
       # Deux codes différents, lettres et chiffres, entre les guillemets : CARTE_CODE 24 au moins, CODE_ACCES 8 au moins.
-      # CARTE_CODE : la carte lit allinone. CODE_ACCES : ouvrir la carte. Les mêmes sont à saisir dans allinone.
+      # CARTE_CODE : le même que dans allinone et HomeAdmin. CODE_ACCES : à taper pour ouvrir la carte, il ne va dans aucun réglage.
       CARTE_CODE: ""
       CODE_ACCES: ""
