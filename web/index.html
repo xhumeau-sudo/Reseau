@@ -23,6 +23,7 @@
 <main id="scene">
   <canvas id="fond"></canvas><canvas id="flux"></canvas>
   <canvas id="objets" tabindex="0" role="img" aria-label="Carte du réseau. Le bouton Liste donne les mêmes informations en texte."></canvas>
+  <canvas id="repere" hidden aria-hidden="true"></canvas>
   <p id="message" role="status" hidden></p>
 </main>
 <nav>
@@ -35,7 +36,7 @@
   <input id="cherche" type="search" placeholder="Chercher un appareil" aria-label="Chercher un appareil">
   <ul></ul>
 </section>
-<footer id="pied">Pince ou double appui pour zoomer</footer>
+<footer id="pied">Glisse pour parcourir la carte, pince pour zoomer</footer>
 <script src="icones.js"></script>
 <script src="exemple.js"></script>
 <script src="carte.js"></script>

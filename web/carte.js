@@ -18,13 +18,15 @@
   const trace = (k) => (chemins[k] ||= new Path2D(ICONES[k] || ICONES.appareil));
 
   // ---------- état ----------
-  let etat = null, noeuds = [], liens = [], sol = null, choisi = null, absents = false, plan = "", debout = false;
+  let attente = 0, etat = null, noeuds = [], liens = [], sol = null, choisi = null, absents = false, plan = "", grande = false;
   let larg = 0, haut = 0, dpr = 1, ky = 0.57, cam = { s: 20, x: 0, y: 0 }, ajuste = true;
-  const cv = { fond: $("fond"), flux: $("flux"), objets: $("objets") };
+  const cv = { fond: $("fond"), flux: $("flux"), objets: $("objets"), repere: $("repere") };
   const cx = Object.fromEntries(Object.entries(cv).map(([k, c]) => [k, c.getContext("2d")]));
 
   // ---------- plan : cases (i, j) ; k = i - j va de gauche à droite, s = i + j de haut en bas ----------
-  const PAS = 1.8;
+  // Plan serré si tout tient à l'écran en restant lisible ; sinon grand plan, qu'on fait défiler au doigt
+  const SERRE = 1.8, AERE = 2.5, LISIBLE = 32;
+  let PAS = SERRE;
   const pos = (s, k) => ({ x: ((s + k) / 2) * PAS, y: ((s - k) / 2) * PAS });
   // Range une liste, rangée par rangée, entre les colonnes que `bornes(s)` autorise
   function remplir(liste, s, bornes) {
@@ -40,15 +42,21 @@
   }
 
   function construire() {
-    const e = etat, portrait = larg < haut * 1.05 || (larg < 900 && haut >= 500), kM = portrait ? 4 : 9;
-    debout = portrait; ky = portrait ? 0.7 : 0.57;
+    PAS = SERRE; ky = 0.57; poserTout(); grande = echelle() < LISIBLE - 2;
+    if (!grande) return;
+    PAS = AERE; poserTout();
+    const v = noeuds.map((n) => n.x + n.y);                           // les rangées s'écartent pour remplir la hauteur
+    ky = Math.min(0.8, Math.max(0.5, ((haut - MARGE - MARGE_BAS) / LISIBLE - 2.8) / (Math.max(...v) - Math.min(...v))));
+  }
+  function poserTout() {
+    const e = etat, kM = 9;
     const vus = e.appareils.filter((a) => a.actif || absents), parId = new Map(vus.map((a) => [a.id, a])), faits = new Map();
     noeuds = []; liens = [];
     const N = (o, s, k) => { const n = { t: 0.5, h: 7, ...o, ...pos(s, k) }; noeuds.push(n); faits.set(n.id, n); return n; };
     const L = (de, a, o) => liens.push({ de, a, pts: route(de, a, o.droit), ...o });
     const enfants = (id) => vus.filter((a) => a.parent === id);
 
-    const web = N({ id: "internet", nom: "Internet", genre: "globe", couleur: C.down, infra: 1 }, portrait ? 1.4 : 0, 0);
+    const web = N({ id: "internet", nom: "Internet", genre: "globe", couleur: C.down, infra: 1 }, 0, 0);
     const box = N({ id: "livebox", nom: e.internet.modele, icone: "livebox", couleur: C.up, t: 0.7, h: 10, infra: 1 }, 4, 0);
     L(web, box, { droit: 1, genre: "net", donnees: () => etat.internet });
 
@@ -65,9 +73,9 @@
       if (porte) relier(poser(porte, 6, 0, { infra: 1 }), box);
       const nas = N({ id: "nas", nom: e.nas.nom, icone: "nas", couleur: C.service, t: 0.85, h: 20, infra: 1, nas: e.nas }, 7, 2);
       L(porte ? faits.get(porte.id) : box, nas, { genre: "net", suppose: e.nas.suppose, donnees: () => etat.nas });
-      const dq = remplir(e.nas.disques, 5, () => (portrait ? [3, 4] : [4, 7]));
+      const dq = remplir(e.nas.disques, 5, () => [4, 7]);
       e.nas.disques.forEach((d, i) => { const n = N({ id: "d:" + d.id, nom: d.nom, icone: "disque", couleur: C.disque, disque: d }, ...dq.places[i]); L(nas, n, { genre: "disque", donnees: () => ({ down: n.disque.ecriture, up: n.disque.lecture }) }); });
-      const sv = remplir(e.nas.services, portrait ? 10 : 9, () => (portrait ? [1, kM] : [2, kM]));
+      const sv = remplir(e.nas.services, 9, () => [2, kM]);
       e.nas.services.forEach((d, i) => { const n = N({ id: "s:" + d.nom, nom: d.nom, icone: ICONES[d.icone] ? d.icone : "serveur", couleur: C.service, service: d }, ...sv.places[i]); L(nas, n, { genre: "service", donnees: () => null }); });
       finDroite = Math.max(8, dq.fin, sv.fin); bas = porte ? 6 : 5;
     }
@@ -119,17 +127,60 @@
   }
   // ---------- projection et cadrage ----------
   const P = (x, y, z = 0) => [cam.x + (x - y) * cam.s, cam.y + (x + y) * ky * cam.s - (z * cam.s) / 24];
+  const MARGE_BAS = 62;                                             // en bas du grand plan : le repère
+  const MARGE = 40;                                                 // en haut : l'étiquette d'Internet
+  function etendue() {
+    const a = noeuds.map((n) => n.x - n.y), b = noeuds.map((n) => (n.x + n.y) * ky);
+    return [Math.min(...a) - 1.6, Math.min(...b) - 1.3, Math.max(...a) + 1.6, Math.max(...b) + 1.5];
+  }
+  const echelle = () => { const [a0, b0, a1, b1] = etendue(); return Math.min(larg / (a1 - a0), (haut - MARGE) / (b1 - b0), 46); };      // tout voir
   function cadrer() {
-    const a = noeuds.map((n) => n.x - n.y);
-    if (debout) {                                                   // écran étroit : les rangées s'écartent pour remplir la hauteur
-      const v = noeuds.map((n) => n.x + n.y), s = Math.min(46, larg / (Math.max(...a) - Math.min(...a) + 3.2));
-      ky = Math.min(1, Math.max(0.6, ((haut - 40) / s - 2.8) / (Math.max(...v) - Math.min(...v))));
+    clearTimeout(attente); vitesse = trajet = null;
+    const s = grande ? LISIBLE : echelle(), box = noeuds.find((n) => n.id === "livebox"), [, b0] = etendue();
+    cam = { s, x: larg / 2 - (box.x - box.y) * s, y: MARGE - b0 * s, base: echelle() };
+    borner(); ajuste = true;
+  }
+  // La carte ne sort jamais de l'écran : centrée si elle y tient, sinon arrêtée à ses bords
+  function cache() {                                                // hauteur de la carte cachée par la fiche du téléphone
+    if (getComputedStyle($("b-fermer")).display === "none") return 0;
+    const f = $("fiche").getBoundingClientRect(), z = $("scene").getBoundingClientRect(); return f.left > z.left + 40 ? 0 : Math.max(0, z.bottom - f.top);
+  }
+  function borner() {
+    const [a0, b0, a1, b1] = etendue(), s = cam.s, h = haut - cache();
+    const tenir = (v, d, f, d0, f0) => ((f - d) * s <= f0 - d0 ? (d0 + f0) / 2 - ((d + f) / 2) * s : Math.min(d0 - d * s, Math.max(f0 - f * s, v)));
+    cam.x = tenir(cam.x, a0, a1, 0, larg); cam.y = tenir(cam.y, b0, b1, MARGE, grande ? h - MARGE_BAS : h);
+  }
+  // Après un geste, la carte glisse encore un peu ; vers un appareil choisi dans la liste, elle s'y rend
+  let vitesse = null, trajet = null;
+  function avancer(dt) {
+    if (trajet) {
+      const t = trajet, k = calme.matches ? 1 : 1 - Math.exp(-dt * 9); cam.x += (t.x - cam.x) * k; cam.y += (t.y - cam.y) * k;
+      if (Math.hypot(t.x - cam.x, t.y - cam.y) < 0.5) trajet = null; repeindre();
+    } else if (vitesse) {
+      const { x, y } = cam; cam.x += vitesse.x * dt; cam.y += vitesse.y * dt; borner();
+      const f = Math.exp(-dt * 3.2); vitesse.x *= f; vitesse.y *= f;
+      if (Math.hypot(vitesse.x, vitesse.y) < 12 || (cam.x === x && cam.y === y)) vitesse = null; repeindre();
     }
-    const b = noeuds.map((n) => (n.x + n.y) * ky);
-    const a0 = Math.min(...a) - 1.6, a1 = Math.max(...a) + 1.6, b0 = Math.min(...b) - 1.3, b1 = Math.max(...b) + 1.5, marge = 40;   // marge : étiquette d'Internet
-    const s = Math.min(larg / (a1 - a0), (haut - marge) / (b1 - b0), 46);
-    cam = { s, x: larg / 2 - ((a0 + a1) / 2) * s, y: (haut + marge) / 2 - ((b0 + b1) / 2) * s, base: s };
-    ajuste = true;
+  }
+  function aller(id) {
+    const n = noeuds.find((x) => x.id === id); if (!n) return;
+    const d = { x: cam.x, y: cam.y }; cam.x = larg / 2 - (n.x - n.y) * cam.s; cam.y = (haut - cache() + MARGE) / 2 - (n.x + n.y) * ky * cam.s; borner();
+    trajet = { x: cam.x, y: cam.y }; vitesse = null; ajuste = false; cam.x = d.x; cam.y = d.y;
+  }
+
+  // ---------- repère : la carte entière en petit, et la partie visible ; le toucher y mène ----------
+  const RL = 124;
+  function peindreRepere() {
+    const [a0, b0, a1, b1] = etendue(), c = cx.repere, k = RL / (a1 - a0), h = Math.round((b1 - b0) * k), utile = (a1 - a0) * cam.s > larg + 2 || (b1 - b0) * cam.s > haut - MARGE + 2;
+    cv.repere.hidden = !utile; if (!utile) return;
+    if (cv.repere.height !== h * dpr) { cv.repere.width = RL * dpr; cv.repere.height = h * dpr; cv.repere.style.height = h + "px"; }
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, RL, h);
+    for (const n of noeuds) {
+      const r = n.infra ? 3 : 2; c.globalAlpha = n.appareil && !n.appareil.actif ? 0.4 : 1; c.fillStyle = n.id === choisi ? "#fff" : n.couleur;
+      c.beginPath(); c.arc((n.x - n.y - a0) * k, ((n.x + n.y) * ky - b0) * k, n.id === choisi ? 4 : r, 0, 7); c.fill();
+    }
+    const x = Math.max(1, (-cam.x / cam.s - a0) * k), y = Math.max(1, (-cam.y / cam.s - b0) * k), x1 = Math.min(RL - 1, ((larg - cam.x) / cam.s - a0) * k), y1 = Math.min(h - 1, ((haut - cam.y) / cam.s - b0) * k);
+    c.globalAlpha = 1; c.fillStyle = "#ffffff1f"; c.strokeStyle = "#e8edf5"; c.lineWidth = 1.5; c.beginPath(); c.roundRect(x, y, x1 - x, y1 - y, 3); c.fill(); c.stroke();
   }
 
   // ---------- dessin ----------
@@ -210,7 +261,8 @@
     const rang = (n) => (n.id === choisi ? 0 : n.infra ? 1 : n.service?.ok === false ? 2 : n.appareil && !n.appareil.actif ? 4 : 3);
     c.textBaseline = "middle"; c.textAlign = "left";
     for (const n of [...noeuds].sort((a, b) => rang(a) - rang(b))) {
-      const f = n.infra ? 13 : cam.s < 24 ? 10.5 : 12, st = sousTitre(n);
+      if (n.px < -90 || n.px > larg + 90 || n.py < -20 || n.haut > haut + 40) continue;      // hors de l'écran
+      const f = n.infra ? 13.5 : cam.s < 24 ? 10.5 : 12.5, st = sousTitre(n);
       c.font = `600 ${f}px Roboto, system-ui, sans-serif`; const val = n.appareil?.valeur ? " · " + n.appareil.valeur : "";
       let nom = court(n.nom, 26) + val, w = c.measureText(nom).width;
       const place = n.infra || n.id === choisi ? 220 : 2 * PAS * cam.s - 14;      // la largeur jusqu'au voisin de la même rangée
@@ -220,7 +272,7 @@
       const lw = w + 13, lh = st ? f * 2.9 : f + 6, bas = n.py + n.t * cam.s * ky + 4;
       const dessus = [n.px - lw / 2, n.haut - lh - 2], dessous = [n.px - lw / 2, bas], cotes = [[n.px - n.t * cam.s - 7 - lw, n.py - lh / 2], [n.px + n.t * cam.s + 7, n.py - lh / 2]];
       const essais = n.nombre != null ? [dessus, ...cotes] : n.infra ? [dessus, dessous, ...cotes] : [dessus, dessous];
-      const places = essais.filter((p) => !cotes.includes(p) || (p[0] > 0 && p[0] + lw < larg)).map(([x, y]) => { const X = Math.max(3, Math.min(larg - lw - 3, x)); return [X, y, X + lw, y + lh]; }).filter(libre);
+      const places = essais.filter((p) => !cotes.includes(p) || grande || (p[0] > 0 && p[0] + lw < larg)).map(([x, y]) => { const X = grande ? x : Math.max(3, Math.min(larg - lw - 3, x)); return [X, y, X + lw, y + lh]; }).filter(libre);
       // L'essentiel évite les dessins ; un appareil est nommé au-dessus de lui, ou en dessous si rien d'autre n'y est
       const libres = places.filter((r) => hors(r, dessins)), ici = n.infra ? libres[0] || places[0] : places.find((r) => r[1] === dessus[1]) || libres[0];
       if (!ici) continue;
@@ -265,15 +317,15 @@
     c.globalAlpha = 1; c.globalCompositeOperation = "source-over";
   }
   let avant = 0;
-  function boucle(t) { const dt = Math.min(0.1, (t - avant) / 1000 || 0); avant = t; if (etat && larg) flux(dt); requestAnimationFrame(boucle); }
+  function boucle(t) { const dt = Math.min(0.1, (t - avant) / 1000 || 0); avant = t; if (etat && larg) { avancer(dt); flux(dt); } requestAnimationFrame(boucle); }
 
   let aPeindre = false;
-  function repeindre() { if (aPeindre) return; aPeindre = true; requestAnimationFrame(() => { aPeindre = false; if (etat && larg) { peindreFond(); peindreObjets(); } }); }
+  function repeindre() { if (aPeindre) return; aPeindre = true; requestAnimationFrame(() => { aPeindre = false; if (etat && larg) { peindreFond(); peindreObjets(); peindreRepere(); } }); }
   function taille() {
     const r = $("scene").getBoundingClientRect(); if (!r.width || !r.height) return;
     larg = r.width; haut = r.height; dpr = Math.min(3, devicePixelRatio || 1);
-    for (const c of Object.values(cv)) { c.width = Math.round(larg * dpr); c.height = Math.round(haut * dpr); }
-    if (etat) { construire(); if (ajuste) cadrer(); repeindre(); }
+    for (const c of [cv.fond, cv.flux, cv.objets]) { c.width = Math.round(larg * dpr); c.height = Math.round(haut * dpr); }
+    if (etat) { construire(); if (ajuste || !cam.base) cadrer(); else { cam.base = echelle(); borner(); } repeindre(); }
   }
 
   // ---------- fiche et liste ----------
@@ -327,7 +379,7 @@
       const li = document.createElement("li"), b = document.createElement("button"), s = document.createElement("small");
       b.dataset.id = a.id; b.append(a.nom, document.createElement("br"), s); li.className = a.actif ? "" : "absent";
       s.textContent = [a.actif ? null : "Absent", LIENS[a.lien], a.ip, a.down != null ? sens(a) : null].filter(Boolean).join(" · ");
-      b.onclick = () => { if (!a.actif && !absents) basculerAbsents(); ouvrirListe(false); choisir(a.id); }; li.append(b); return li;
+      b.onclick = () => { if (!a.actif && !absents) basculerAbsents(); ouvrirListe(false); choisir(a.id); aller(a.id); }; li.append(b); return li;
     }));
     ul.scrollTop = y; if (foyer) ul.querySelector(`[data-id="${CSS.escape(foyer)}"]`)?.focus({ preventScroll: true });
   }
@@ -344,7 +396,7 @@
     const nouveau = JSON.stringify([absents, e.internet.modele, e.appareils.map((a) => [a.id, a.actif, a.lien, a.nom, a.icone, a.parent, a.suppose]), e.nas && [e.nas.nom, e.nas.parent, e.nas.disques.map((d) => d.id), e.nas.services.map((s) => s.nom)]]);
     if (nouveau !== plan) {
       plan = nouveau;
-      if (larg) { const v = new Map(liens.map((l) => [l.a.id, l.v])); construire(); for (const l of liens) l.v = v.get(l.a.id); if (ajuste) cadrer(); }
+      if (larg) { const v = new Map(liens.map((l) => [l.a.id, l.v])); construire(); for (const l of liens) l.v = v.get(l.a.id); if (ajuste) cadrer(); else borner(); }
     } else {
       const m = new Map(e.appareils.map((a) => [a.id, a]));
       for (const n of noeuds) {
@@ -385,23 +437,25 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden) releve(); });   // téléphone rallumé : tout de suite à jour
 
   // ---------- gestes ----------
-  const doigts = new Map(); let bouge = 0, dernier = { t: 0, x: 0, y: 0 }, pince = 0, attente;
-  const zoom = (f, x, y) => { const s = Math.min(cam.base * 6, Math.max(cam.base * 0.7, cam.s * f)), r = s / cam.s; cam.x = x - (x - cam.x) * r; cam.y = y - (y - cam.y) * r; cam.s = s; ajuste = false; repeindre(); };
+  const doigts = new Map(); let bouge = 0, dernier = { t: 0, x: 0, y: 0 }, pince = 0, elan = [];
+  const zoom = (f, x, y) => { const s = Math.min(Math.max(90, cam.base * 3), Math.max(cam.base, cam.s * f)), r = s / cam.s; cam.x = x - (x - cam.x) * r; cam.y = y - (y - cam.y) * r; cam.s = s; borner(); ajuste = false; vitesse = trajet = null; repeindre(); };
   const ici = (e) => { const r = cv.objets.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   const o = cv.objets;
-  o.addEventListener("pointerdown", (e) => { o.setPointerCapture(e.pointerId); doigts.set(e.pointerId, ici(e)); if (doigts.size === 1) bouge = 0; pince = 0; });
+  o.addEventListener("pointerdown", (e) => { o.setPointerCapture(e.pointerId); doigts.set(e.pointerId, ici(e)); if (doigts.size === 1) { bouge = 0; vitesse = trajet = null; elan = []; } pince = 0; });
   o.addEventListener("pointermove", (e) => {
     const av = doigts.get(e.pointerId); if (!av || !etat) return;
     const [x, y] = ici(e); doigts.set(e.pointerId, [x, y]); bouge += Math.hypot(x - av[0], y - av[1]);
-    if (doigts.size === 1) { if (bouge > 6) { cam.x += x - av[0]; cam.y += y - av[1]; ajuste = false; repeindre(); } return; }
+    if (doigts.size === 1) { if (bouge > 6) { cam.x += x - av[0]; cam.y += y - av[1]; borner(); ajuste = false; elan = [...elan.filter((p) => e.timeStamp - p[0] < 90), [e.timeStamp, x, y]]; repeindre(); } return; }
     const [p, q] = [...doigts.values()], d = Math.hypot(p[0] - q[0], p[1] - q[1]);
-    cam.x += (x - av[0]) / 2; cam.y += (y - av[1]) / 2; if (pince) zoom(d / pince, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); pince = d; bouge = 99;
+    cam.x += (x - av[0]) / 2; cam.y += (y - av[1]) / 2; elan = []; if (pince) zoom(d / pince, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); pince = d; bouge = 99;
   });
   const fin = (e) => {
     if (!doigts.delete(e.pointerId)) return; pince = 0;
+    const p = elan.find((q) => e.timeStamp - q[0] < 90), q = elan.at(-1);
+    if (e.type === "pointerup" && !doigts.size && p && q[0] - p[0] > 15 && !calme.matches) vitesse = { x: ((q[1] - p[1]) / (q[0] - p[0])) * 1000, y: ((q[2] - p[2]) / (q[0] - p[0])) * 1000 };
     if (e.type !== "pointerup" || bouge > 6 || doigts.size || !etat) return;
     const [x, y] = ici(e), t = performance.now();
-    if (t - dernier.t < 320 && Math.hypot(x - dernier.x, y - dernier.y) < 30) { clearTimeout(attente); dernier.t = 0; if (cam.s > cam.base * 1.5) { cadrer(); repeindre(); } else zoom(2.2, x, y); return; }
+    if (t - dernier.t < 320 && Math.hypot(x - dernier.x, y - dernier.y) < 30) { clearTimeout(attente); dernier.t = 0; zoom(cam.s > (grande ? LISIBLE : cam.base) * 1.4 ? (grande ? LISIBLE : cam.base) / cam.s : grande && cam.s < LISIBLE * 0.9 ? LISIBLE / cam.s : 1.8, x, y); return; }
     dernier = { t, x, y };
     const n = noeuds.map((n) => [Math.hypot(n.px - x, (n.py + n.haut) / 2 - y), n]).filter(([d, n]) => d < n.r).sort((a, b) => a[0] - b[0])[0];
     clearTimeout(attente); attente = setTimeout(() => choisir(n ? n[1].id : null), 180);
@@ -410,9 +464,15 @@
   o.addEventListener("wheel", (e) => { e.preventDefault(); if (etat) zoom(Math.exp(-e.deltaY * 0.0015), ...ici(e)); }, { passive: false });
   o.addEventListener("keydown", (e) => {
     if (!etat) return; const d = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] }[e.key];
-    if (d) { cam.x += d[0]; cam.y += d[1]; ajuste = false; repeindre(); } else if (e.key === "+" || e.key === "-") zoom(e.key === "+" ? 1.25 : 0.8, larg / 2, haut / 2); else return;
+    if (d) { cam.x += d[0]; cam.y += d[1]; borner(); vitesse = trajet = null; ajuste = false; repeindre(); } else if (e.key === "+" || e.key === "-") zoom(e.key === "+" ? 1.25 : 0.8, larg / 2, haut / 2); else return;
     e.preventDefault();
   });
+  const viser = (e) => {
+    const [a0, b0] = etendue(), r = cv.repere.getBoundingClientRect(), k = RL / (etendue()[2] - a0);
+    cam.x = larg / 2 - ((e.clientX - r.left) / k + a0) * cam.s; cam.y = haut / 2 - ((e.clientY - r.top) / k + b0) * cam.s; vitesse = trajet = null; ajuste = false; borner(); repeindre();
+  };
+  cv.repere.addEventListener("pointerdown", (e) => { cv.repere.setPointerCapture(e.pointerId); viser(e); });
+  cv.repere.addEventListener("pointermove", (e) => { if (cv.repere.hasPointerCapture(e.pointerId)) viser(e); });
   addEventListener("keydown", (e) => { if (e.key === "Escape") { if (!$("liste").hidden) { ouvrirListe(false); $("b-liste").focus(); } else if (etat) choisir(null); } });
   $("b-liste").onclick = () => ouvrirListe($("liste").hidden);
   $("b-fermer").onclick = () => choisir(null);

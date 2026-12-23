@@ -52,7 +52,8 @@ voit jamais le code, et la carte n'a pas besoin d'être ouverte ailleurs que sur
 
 ## Sur le téléphone (Android)
 
-La carte s'adapte au téléphone, debout ou couché. Le bouton Retour ferme la fiche ou la liste.
+La carte s'affiche en grand et se parcourt au doigt, dans tous les sens ; le petit plan en bas montre où l'on est et y mène d'un toucher.
+Pincer pour tout voir ou zoomer. Elle s'adapte au téléphone debout ou couché. Le bouton Retour ferme la fiche ou la liste.
 
 Pour l'avoir comme une appli : ouvrir la carte dans Chrome, menu ⋮ › Ajouter à l'écran d'accueil. Chrome n'installe une vraie
 appli, en plein écran, que depuis une adresse en https. Avec Tailscale, une fois, en SSH sur le NAS :
