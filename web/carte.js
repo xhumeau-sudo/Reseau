@@ -18,7 +18,7 @@
   const trace = (k) => (chemins[k] ||= new Path2D(ICONES[k] || ICONES.appareil));
 
   // ---------- état ----------
-  let etat = null, noeuds = [], liens = [], sol = null, choisi = null, absents = false, plan = "";
+  let etat = null, noeuds = [], liens = [], sol = null, choisi = null, absents = false, plan = "", debout = false;
   let larg = 0, haut = 0, dpr = 1, ky = 0.57, cam = { s: 20, x: 0, y: 0 }, ajuste = true;
   const cv = { fond: $("fond"), flux: $("flux"), objets: $("objets") };
   const cx = Object.fromEntries(Object.entries(cv).map(([k, c]) => [k, c.getContext("2d")]));
@@ -40,8 +40,8 @@
   }
 
   function construire() {
-    const e = etat, portrait = larg < Math.max(900, haut * 1.05), kM = portrait ? 4 : 9;
-    ky = portrait ? 0.7 : 0.57;
+    const e = etat, portrait = larg < haut * 1.05 || (larg < 900 && haut >= 500), kM = portrait ? 4 : 9;
+    debout = portrait; ky = portrait ? 0.7 : 0.57;
     const vus = e.appareils.filter((a) => a.actif || absents), parId = new Map(vus.map((a) => [a.id, a])), faits = new Map();
     noeuds = []; liens = [];
     const N = (o, s, k) => { const n = { t: 0.5, h: 7, ...o, ...pos(s, k) }; noeuds.push(n); faits.set(n.id, n); return n; };
@@ -120,7 +120,12 @@
   // ---------- projection et cadrage ----------
   const P = (x, y, z = 0) => [cam.x + (x - y) * cam.s, cam.y + (x + y) * ky * cam.s - (z * cam.s) / 24];
   function cadrer() {
-    const a = noeuds.map((n) => n.x - n.y), b = noeuds.map((n) => (n.x + n.y) * ky);
+    const a = noeuds.map((n) => n.x - n.y);
+    if (debout) {                                                   // écran étroit : les rangées s'écartent pour remplir la hauteur
+      const v = noeuds.map((n) => n.x + n.y), s = Math.min(46, larg / (Math.max(...a) - Math.min(...a) + 3.2));
+      ky = Math.min(1, Math.max(0.6, ((haut - 40) / s - 2.8) / (Math.max(...v) - Math.min(...v))));
+    }
+    const b = noeuds.map((n) => (n.x + n.y) * ky);
     const a0 = Math.min(...a) - 1.6, a1 = Math.max(...a) + 1.6, b0 = Math.min(...b) - 1.3, b1 = Math.max(...b) + 1.5, marge = 40;   // marge : étiquette d'Internet
     const s = Math.min(larg / (a1 - a0), (haut - marge) / (b1 - b0), 46);
     cam = { s, x: larg / 2 - ((a0 + a1) / 2) * s, y: (haut + marge) / 2 - ((b0 + b1) / 2) * s, base: s };
@@ -295,13 +300,25 @@
   const LIENS = { cable: "Câble", wifi: "Wi-Fi", invite: "Wi-Fi invité", radio: "Radio", autre: "Liaison inconnue" };
   function fiche() {
     const n = noeuds.find((x) => x.id === choisi), h = $("fiche").querySelector("h2"), d = $("fiche").querySelector("div");
+    $("fiche").classList.toggle("ouverte", !!n);
     if (n) { h.textContent = n.nom; d.replaceChildren(...lignes(n).map((l) => ligne(...l))); return; }
     const parents = new Set(etat.appareils.map((a) => a.parent));      // un répéteur répéterait le débit des siens
     const top = etat.appareils.filter((a) => a.actif && !a.deduit && !parents.has(a.id) && a.down != null).sort((a, b) => b.down + b.up - a.down - a.up).slice(0, 3);
-    h.textContent = "Les plus actifs en ce moment";
+    const suite = document.createElement("span"); suite.className = "long"; suite.textContent = " en ce moment"; h.replaceChildren("Les plus actifs", suite);
     d.replaceChildren(...(top.length ? top.map((a) => ligne(a.nom, sens(a))) : [ligne("Débits non mesurés", "")]));
   }
-  function choisir(id) { choisi = id; repeindre(); fiche(); }
+  function choisir(id) { choisi = id; repeindre(); fiche(); retour(); }
+
+  // Le bouton Retour d'Android ferme la liste ou la fiche au lieu de quitter la carte
+  let couche = false, prevu = 0;
+  function retour() {
+    clearTimeout(prevu); prevu = setTimeout(() => {
+      const ouvert = !$("liste").hidden || getComputedStyle($("b-fermer")).display !== "none";
+      if (ouvert === couche) return;
+      couche = ouvert; if (ouvert) history.pushState(null, ""); else history.back();
+    });
+  }
+  addEventListener("popstate", () => { if (!couche) return; couche = false; if (!$("liste").hidden) ouvrirListe(false); choisir(null); });
 
   function liste() {
     if ($("liste").hidden) return;
@@ -317,6 +334,7 @@
   function ouvrirListe(o) {
     $("liste").hidden = !o; document.body.classList.toggle("liste", o); $("b-liste").setAttribute("aria-expanded", o); $("b-liste").textContent = o ? "Fermer" : "Liste";
     if (o && etat) liste();
+    retour();
   }
   function basculerAbsents() { absents = !absents; $("b-absents").setAttribute("aria-pressed", absents); plan = ""; if (etat) appliquer(etat); }
 
@@ -348,9 +366,12 @@
   }
   const tirer = enExemple ? async () => exemple() : async () => {
     const r = await fetch("api/etat", { signal: AbortSignal.timeout(20000) });
+    if (r.status === 401 && self === top) location.reload();        // code changé : l'écran de saisie revient (pas dans une autre appli)
     if (!r.ok) throw new Error(r.status); return r.json();
   };
+  let reveil = 0, enCours = false;
   async function releve() {
+    if (enCours) return; enCours = true; clearTimeout(reveil);
     let suite = 2;
     if (!document.hidden) {
       try {
@@ -359,8 +380,9 @@
       } catch { message("Le serveur de la carte ne répond pas. Nouvel essai en cours."); }
       pied();
     }
-    setTimeout(releve, suite * 1000);
+    enCours = false; reveil = setTimeout(releve, suite * 1000);
   }
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) releve(); });   // téléphone rallumé : tout de suite à jour
 
   // ---------- gestes ----------
   const doigts = new Map(); let bouge = 0, dernier = { t: 0, x: 0, y: 0 }, pince = 0, attente;
@@ -393,10 +415,12 @@
   });
   addEventListener("keydown", (e) => { if (e.key === "Escape") { if (!$("liste").hidden) { ouvrirListe(false); $("b-liste").focus(); } else if (etat) choisir(null); } });
   $("b-liste").onclick = () => ouvrirListe($("liste").hidden);
+  $("b-fermer").onclick = () => choisir(null);
   $("b-absents").onclick = basculerAbsents;
   $("b-vue").onclick = () => { if (etat) { cadrer(); choisir(null); } };
   $("cherche").oninput = () => etat && liste();
 
+  document.body.classList.toggle("integre", /[?&]integre\b/.test(location.search));      // affichée dans une appli qui a déjà son titre
   $("demo").hidden = !enExemple;
   const oeil = new ResizeObserver(taille); oeil.observe($("scene")); taille();
   releve(); setInterval(pied, 5000); requestAnimationFrame(boucle);

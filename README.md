@@ -3,7 +3,7 @@
 Carte animée du réseau de la maison : tout ce qui est connecté, par où ça passe (box, switch, répéteur, Wi-Fi), le NAS avec
 ses disques et ses services, et les débits qui circulent. Un petit serveur Python sans dépendance et une page web.
 
-Voir la carte sans rien brancher : ouvrir `/?exemple` (appareils et chiffres inventés, signalés comme tels).
+Voir la carte sans rien brancher : ouvrir le fichier `web/index.html?exemple` dans un navigateur, ou `/?exemple` sur le serveur (appareils et chiffres inventés, signalés comme tels).
 
 ## Installer sur le NAS (Container Manager)
 
@@ -32,12 +32,35 @@ D'allinone seulement, par `GET /api/network/map` (format 1). `serveur/maison.py`
 
 `CODE_ACCES` (24 caractères au moins) est obligatoire : absent ou trop court, la carte reste fermée et le dit.
 
-- Navigateur : n'importe quel nom d'utilisateur, le code en mot de passe.
+- Téléphone ou ordinateur : un écran demande le code une fois, puis l'appareil est reconnu par un cookie qui ne contient pas le code.
 - Autre programme : en-tête `Authorization: Bearer <code>`, par exemple sur `/api/etat`.
-- Sans le bon code : réponse 401, ni page ni données. Seul `/sante` répond sans code, et ne dit que « ok ».
-- Pour le changer : modifier `.env`, puis recréer le conteneur (Container Manager › Projet › Arrêter, puis Construire).
+- Sans le bon code : réponse 401, ni page ni données. Répondent sans code : `/sante` (« ok »), l'écran de saisie, le nom et
+  l'icône de l'appli.
+- Changer le code déconnecte tous les appareils : modifier `.env`, puis recréer le conteneur (Container Manager › Projet › Arrêter, puis Construire).
 
 `CARTE_CODE` est l'autre sens : le code que la carte donne à allinone pour lire les données.
+
+## Afficher la carte dans une autre appli
+
+L'appli (allinone, HomeAdmin) la montre dans un cadre (`iframe`) dont l'adresse est chez elle, par exemple `/api/carte-reseau/?integre`.
+Son serveur va chercher chaque fichier sur `http://127.0.0.1:18120/…` avec `Authorization: Bearer <CODE_ACCES>` : le navigateur ne
+voit jamais le code, et la carte n'a pas besoin d'être ouverte ailleurs que sur le NAS.
+
+- L'adresse du cadre finit par `/` (avant le `?`) : toutes les adresses de la page sont relatives.
+- Lecture seule : `GET` suffit. `/api/etat` est demandé toutes les 2 secondes tant que la carte est visible.
+- `?integre` enlève le titre, que l'appli affiche déjà.
+
+## Sur le téléphone (Android)
+
+La carte s'adapte au téléphone, debout ou couché. Le bouton Retour ferme la fiche ou la liste.
+
+Pour l'avoir comme une appli : ouvrir la carte dans Chrome, menu ⋮ › Ajouter à l'écran d'accueil. Chrome n'installe une vraie
+appli, en plein écran, que depuis une adresse en https. Avec Tailscale, une fois, en SSH sur le NAS :
+
+    sudo /var/packages/Tailscale/target/bin/tailscale serve --bg --https=8443 http://127.0.0.1:18120
+
+La carte est alors sur `https://<nom-du-nas>.<réseau>.ts.net:8443`, à la maison comme dehors, Tailscale allumé. Un port à part évite
+de gêner une autre appli déjà installée depuis la même adresse. Pour l'arrêter : la même commande suivie de `off`.
 
 ## Tests
 

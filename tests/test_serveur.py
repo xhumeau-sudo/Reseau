@@ -1,12 +1,12 @@
-import base64
+import hmac
+import http.client
 import json
 import threading
 import unittest
-import urllib.error
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
 
 from serveur import maison
 from serveur.__main__ import fabrique
@@ -212,51 +212,98 @@ class AccesTest(unittest.TestCase):
                 r.maison_url = f"http://127.0.0.1:{srv.server_port}"
         return f"http://127.0.0.1:{srv.server_port}"
 
-    def demande(self, url, autorisation=None, methode="GET"):
-        q = urllib.request.Request(url, headers={"Authorization": autorisation} if autorisation else {}, method=methode)
-        try:
-            with urllib.request.urlopen(q, timeout=5) as rep:
-                return rep.status, rep.read()
-        except urllib.error.HTTPError as exc:
-            with exc:
-                return exc.code, exc.read()
+    def demande(self, url, methode="GET", corps=None, **entetes):
+        """Statut, texte et en-têtes, sans suivre les renvois."""
+        hote, _, chemin = url.removeprefix("http://").partition("/")
+        c = http.client.HTTPConnection(hote, timeout=5)
+        self.addCleanup(c.close)
+        c.request(methode, "/" + chemin, corps, {k.replace("_", "-"): v for k, v in entetes.items()})
+        rep = c.getresponse()
+        return rep.status, rep.read().decode("utf-8", "replace"), rep.headers
 
-    @staticmethod
-    def basic(code):
-        return "Basic " + base64.b64encode(f"x:{code}".encode()).decode()
+    def saisir(self, url, code, **entetes):
+        return self.demande(url + "/entrer", "POST", urlencode({"code": code}), Content_Type="application/x-www-form-urlencoded", **entetes)
 
     def test_sans_le_bon_code_tout_est_refuse(self):
         url = self.ouvrir(self.ACCES)
-        faux = (None, "Bearer", "Bearer ", "Bearer faux", f"Bearer {self.ACCES[:-1]}", f"Bearer {CODE}", self.basic("faux"), self.basic(""),
-                "Basic pas-du-base64", self.ACCES)
-        for chemin in ("/", "/carte.js", "/api/etat", "/api/etat?exemple", f"/api/etat?code={self.ACCES}"):
-            for autorisation in faux:
-                with self.subTest(chemin=chemin, autorisation=autorisation):
-                    statut, corps = self.demande(url + chemin, autorisation)
-                    self.assertEqual((statut, corps.decode()), (401, "Code d'accès de la carte absent ou incorrect."))
-        self.assertEqual(self.demande(url + "/", methode="HEAD"), (401, b""))
+        faux = [{}, {"Cookie": "carte_acces="}, {"Cookie": "carte_acces=faux"}, {"Cookie": f"carte_acces={self.ACCES}"}]
+        faux += [{"Authorization": a} for a in ("Bearer", "Bearer ", "Bearer faux", f"Bearer {self.ACCES[:-1]}", f"Bearer {CODE}", "Bearer \xe9", self.ACCES)]
+        for chemin in ("/", "/index.html", "/carte.js", "/api/etat", "/api/etat?exemple", f"/api/etat?code={self.ACCES}", "//carte.js",
+                       "/icone-192.png/../carte.js", "/entree.html"):
+            for entetes in faux:
+                with self.subTest(chemin=chemin, entetes=entetes):
+                    statut, corps, recu = self.demande(url + chemin, **entetes)
+                    self.assertEqual((statut, recu["Set-Cookie"]), (401, None))
+                    self.assertNotIn("carte.js", corps)
+                    self.assertNotIn("appareils", corps)
+        self.assertEqual(self.demande(url + "/", "HEAD")[:2], (401, ""))
 
-    def test_avec_le_code_la_carte_repond(self):
+    def test_un_programme_entre_avec_le_code(self):
+        statut, corps, _ = self.demande(self.ouvrir(self.ACCES) + "/api/etat", Authorization=f"Bearer {self.ACCES}")
+        etat = json.loads(corps)
+        self.assertEqual((statut, etat["pret"], etat["erreurs"], len(etat["appareils"])), (200, True, [], 7))
+        self.assertNotIn(self.ACCES, corps)
+        self.assertNotIn(CODE, corps)
+
+    def test_affichee_par_allinone_rien_de_secret_dans_les_reponses(self):
+        """allinone va chercher la carte avec le code et la donne au navigateur : ni code ni cookie ne doivent y être."""
+        url, secrets = self.ouvrir(self.ACCES), (self.ACCES, CODE, "carte_acces=")
+        for chemin in ("/?integre", "/index.html", "/carte.js", "/icones.js", "/exemple.js", "/style.css", "/api/etat"):
+            statut, corps, recu = self.demande(url + chemin, Authorization=f"Bearer {self.ACCES}")
+            self.assertEqual((statut, recu["Set-Cookie"]), (200, None), chemin)
+            for s in secrets:
+                self.assertNotIn(s, corps + str(recu))
+
+    def test_adresses_relatives(self):
+        """allinone sert la carte sous un sous-dossier : aucune adresse de la page ne part de la racine."""
+        web = Path(__file__).resolve().parent.parent / "web"
+        for f in ("index.html", "carte.js", "style.css", "manifest.webmanifest"):
+            self.assertNotRegex((web / f).read_text(encoding="utf-8"), r"""(?:src|href|fetch\(|url\()\s*[=:]?\s*["']?/""", f)
+
+    def test_un_telephone_saisit_le_code_une_fois(self):
         url = self.ouvrir(self.ACCES)
-        for autorisation in (f"Bearer {self.ACCES}", self.basic(self.ACCES)):
-            statut, corps = self.demande(url + "/api/etat", autorisation)
-            etat = json.loads(corps)
-            self.assertEqual((statut, etat["pret"], etat["erreurs"], len(etat["appareils"])), (200, True, [], 7))
-            self.assertNotIn(self.ACCES, corps.decode())
-            self.assertNotIn(CODE, corps.decode())
-            self.assertEqual(self.demande(url + "/", autorisation)[0], 200)
+        for faux in ("", "faux", CODE):
+            statut, corps, recu = self.saisir(url, faux)
+            self.assertEqual((statut, recu["Set-Cookie"]), (401, None))
+            self.assertIn("Code incorrect", corps)
+        statut, _, recu = self.saisir(url, f" {self.ACCES} ")               # espaces d'un copier-coller
+        self.assertEqual((statut, recu["Location"]), (303, "./"))
+        self.assertIn("HttpOnly", recu["Set-Cookie"])
+        self.assertNotIn(self.ACCES, recu["Set-Cookie"])
+        self.assertNotIn("Secure", recu["Set-Cookie"])
+        self.assertIn("Secure", self.saisir(url, self.ACCES, X_Forwarded_Proto="https")[2]["Set-Cookie"])
+        cookie = "autre=1; " + recu["Set-Cookie"].split(";")[0]
+        self.assertEqual(self.demande(url + "/api/etat", Cookie=cookie)[0], 200)
+        statut, corps, recu = self.demande(url + "/", Cookie=cookie)
+        self.assertEqual((statut, "carte.js" in corps), (200, True))
+        self.assertIn("carte_acces=", recu["Set-Cookie"])                   # prolongé à chaque ouverture
+        autre = self.ouvrir("un-autre-code-invente-pour-les-tests")         # code changé : les téléphones doivent le ressaisir
+        self.assertEqual(self.demande(autre + "/api/etat", Cookie=cookie)[0], 401)
+
+    def test_envoi_demesure_refuse(self):
+        url = self.ouvrir(self.ACCES)
+        self.assertEqual(self.demande(url + "/entrer", "POST", None, Content_Length="999999999")[0], 404)
+        self.assertEqual(self.demande(url + "/api/etat", "POST", "x")[0], 404)
+
+    def test_icone_et_manifeste_avant_le_code(self):
+        url = self.ouvrir(self.ACCES)
+        statut, corps, recu = self.demande(url + "/manifest.webmanifest")
+        self.assertEqual((statut, recu["Content-Type"]), (200, "application/manifest+json"))
+        for i in json.loads(corps)["icons"]:
+            self.assertEqual(self.demande(f"{url}/{i['src']}")[0], 200)
 
     def test_code_absent_ou_trop_court_carte_fermee(self):
         for code in ("", "x" * 23):
             url = self.ouvrir(code)
-            for autorisation in (None, f"Bearer {code}", self.basic(code)):
-                statut, corps = self.demande(url + "/api/etat", autorisation)
+            vide = hmac.new(code.encode(), b"carte-reseau", "sha256").hexdigest()
+            for statut, corps, _ in (self.demande(url + "/api/etat"), self.demande(url + "/"), self.saisir(url, code),
+                                     self.demande(url + "/api/etat", Authorization=f"Bearer {code}"), self.demande(url + "/api/etat", Cookie=f"carte_acces={vide}")):
                 self.assertEqual(statut, 503)
-                self.assertIn("Carte fermée", corps.decode())
-        self.assertEqual(self.demande(self.ouvrir("x" * 24) + "/", "Bearer " + "x" * 24)[0], 200)
+                self.assertIn("Carte fermée", corps)
+        self.assertEqual(self.demande(self.ouvrir("x" * 24) + "/", Authorization="Bearer " + "x" * 24)[0], 200)
 
     def test_sante_sans_code_ne_dit_rien_du_reseau(self):
-        self.assertEqual(self.demande(self.ouvrir(self.ACCES) + "/sante"), (200, b'{"ok": true}'))
+        self.assertEqual(self.demande(self.ouvrir(self.ACCES) + "/sante")[:2], (200, '{"ok": true}'))
 
 
 class ReglagesTest(unittest.TestCase):

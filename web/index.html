@@ -2,9 +2,13 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#0b1322">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#181e2a">
+<meta name="mobile-web-app-capable" content="yes">
 <title>Réseau en direct</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone-192.png">
+<link rel="apple-touch-icon" href="icone-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -26,7 +30,7 @@
   <button id="b-absents" aria-pressed="false">Absents</button>
   <button id="b-vue">Recentrer</button>
 </nav>
-<section id="fiche" aria-live="off"><h2></h2><div></div></section>
+<section id="fiche" aria-live="off"><h2></h2><button id="b-fermer" aria-label="Fermer la fiche">✕</button><div></div></section>
 <section id="liste" hidden aria-label="Tous les appareils">
   <input id="cherche" type="search" placeholder="Chercher un appareil" aria-label="Chercher un appareil">
   <ul></ul>
