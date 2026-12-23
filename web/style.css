@@ -74,11 +74,15 @@ footer { padding: 6px 16px 10px; font-size: 13px; color: var(--doux); }
 #entree { position: fixed; inset: 0; z-index: 20; display: grid; align-content: center; justify-content: center; grid-template-columns: minmax(0, 340px); gap: 10px; padding: 20px; background: radial-gradient(120% 70% at 50% 40%, #202c42, #181e2a 70%); overflow: auto; }
 #entree[hidden] { display: none; }
 #entree h2 { margin: 0 0 6px; font-size: 20px; }
-#entree label:not(.voir) { font-weight: 600; }
+#entree label { font-weight: 600; }
 #entree #code { width: 100%; min-height: 52px; padding: 0 14px; border: 1px solid #56647d; border-radius: 12px; background: #141a25; color: inherit; font: inherit; font-size: 16px; }
-#entree .voir { display: flex; align-items: center; gap: 10px; min-height: 48px; }
-#entree .voir input { width: 20px; height: 20px; accent-color: #4db5ff; }
-#entree button { min-height: 52px; border: 0; border-radius: 12px; background: #12a5c5; color: #04161c; font: inherit; font-weight: 600; cursor: pointer; }
+.champ { position: relative; }
+#entree #code { padding-right: 56px; }
+#entree #voir { position: absolute; inset: 0 0 0 auto; width: 52px; min-height: 0; padding: 0; border: 0; background: none; color: #a3afc2; display: grid; place-items: center; cursor: pointer; }
+#voir svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#voir[aria-pressed=true] { color: #4db5ff; }
+#voir[aria-pressed=true] .barre { display: none; }
+#entree .ouvrir { margin-top: 6px; min-height: 52px; border: 0; border-radius: 12px; background: #12a5c5; color: #04161c; font: inherit; font-weight: 600; cursor: pointer; }
 #refus { margin: 0; padding: 10px 14px; border: 1px solid #6e4a22; border-radius: 10px; background: #2a1d10; color: #ffd9b0; }
 #refus[hidden] { display: none; }
 body.verrou > :not(#entree) { visibility: hidden; }

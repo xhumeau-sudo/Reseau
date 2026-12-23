@@ -20,9 +20,14 @@ h1 { margin: 18px 0 4px; font-size: 22px; font-weight: 600; }
 p { margin: 0 0 18px; color: #a3afc2; }
 label { display: block; margin-bottom: 6px; font-weight: 600; }
 input[type=password], input[type=text] { width: 100%; min-height: 52px; padding: 0 14px; border: 1px solid #56647d; border-radius: 12px; background: #141a25; color: inherit; font: inherit; }
-.voir { display: flex; align-items: center; gap: 10px; min-height: 48px; margin: 0; font-weight: 400; }
-.voir input { width: 20px; height: 20px; accent-color: #4db5ff; }
-button { width: 100%; min-height: 52px; border: 0; border-radius: 12px; background: #12a5c5; color: #04161c; font: inherit; font-weight: 600; cursor: pointer; }
+button { width: 100%; min-height: 52px; margin-top: 16px; border: 0; border-radius: 12px; background: #12a5c5; color: #04161c; font: inherit; font-weight: 600; cursor: pointer; }
+.champ { position: relative; }
+form #code { padding-right: 56px; }
+form #voir { position: absolute; inset: 0 0 0 auto; width: 52px; min-height: 0; padding: 0; border: 0; background: none; color: #a3afc2; display: grid; place-items: center; cursor: pointer; }
+#voir svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+#voir[aria-pressed=true] { color: #4db5ff; }
+#voir[aria-pressed=true] .barre { display: none; }
+form #voir { margin: 0; }
 :focus-visible { outline: 2px solid #4db5ff; outline-offset: 2px; }
 .erreur { margin: 0 0 14px; padding: 10px 14px; border: 1px solid #6e4a22; border-radius: 10px; background: #2a1d10; color: #ffd9b0; }
 .nom { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -38,11 +43,13 @@ button { width: 100%; min-height: 52px; border: 0; border-radius: 12px; backgrou
   <form method="post" action="entrer">
     <input class="nom" name="utilisateur" autocomplete="username" value="carte" tabindex="-1" aria-hidden="true" readonly>
     <label for="code">Code d'accès</label>
-    <input id="code" name="code" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required>
-    <label class="voir"><input id="voir" type="checkbox">Afficher le code</label>
+    <div class="champ"><input id="code" name="code" type="password" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required><button type="button" id="voir" aria-label="Afficher le code" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="barre" d="M4 20 20 4"/></svg></button></div>
     <button>Ouvrir la carte</button>
   </form>
 </main>
-<script>document.getElementById("voir").onchange = (e) => { document.getElementById("code").type = e.target.checked ? "text" : "password"; };</script>
+<script>document.getElementById("voir").onclick = (e) => {
+  const c = document.getElementById("code"), oui = c.type === "password", b = e.currentTarget; c.type = oui ? "text" : "password";
+  b.setAttribute("aria-pressed", oui); b.setAttribute("aria-label", oui ? "Masquer le code" : "Afficher le code");
+};</script>
 </body>
 </html>

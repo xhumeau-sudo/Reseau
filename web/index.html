@@ -30,9 +30,8 @@
   <h2>Code d'accès de la carte</h2>
   <p id="refus" role="alert" hidden></p>
   <label for="code">Code</label>
-  <input id="code" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required>
-  <label class="voir"><input id="voir" type="checkbox">Afficher le code</label>
-  <button>Ouvrir la carte</button>
+  <div class="champ"><input id="code" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" required><button type="button" id="voir" aria-label="Afficher le code" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/><path class="barre" d="M4 20 20 4"/></svg></button></div>
+  <button class="ouvrir">Ouvrir la carte</button>
 </form>
 <nav>
   <button id="b-liste" aria-expanded="false" aria-controls="liste">Liste</button>

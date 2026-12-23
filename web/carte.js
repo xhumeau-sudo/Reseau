@@ -419,12 +419,13 @@
   let jeton = "";                                                   // gardé en mémoire seulement : rouvrir l'onglet redemande le code
   function entree(oui) {
     if (oui && !$("entree").hidden) return;
-    $("entree").hidden = !oui; document.body.classList.toggle("verrou", oui); if (oui) { $("code").value = ""; $("code").focus(); }
+    $("entree").hidden = !oui; document.body.classList.toggle("verrou", oui); if (oui) { $("code").value = ""; voir(false); $("code").focus(); }
   }
   function refus(t) { $("refus").hidden = !t; $("refus").textContent = t; }
-  $("voir").onchange = () => { $("code").type = $("voir").checked ? "text" : "password"; };
+  function voir(oui) { $("code").type = oui ? "text" : "password"; $("voir").setAttribute("aria-pressed", oui); $("voir").setAttribute("aria-label", oui ? "Masquer le code" : "Afficher le code"); }
+  $("voir").onclick = () => voir($("code").type === "password");
   $("entree").onsubmit = async (e) => {
-    e.preventDefault(); const b = $("entree").querySelector("button"); if (b.disabled) return; b.disabled = true; refus("");
+    e.preventDefault(); const b = $("entree").querySelector(".ouvrir"); if (b.disabled) return; b.disabled = true; refus("");
     try {
       const lire = (u) => fetch(u, { signal: AbortSignal.timeout(20000) }), d = await lire("api/defi");
       if (!d.ok) throw new Error(d.status);
