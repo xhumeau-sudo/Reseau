@@ -214,6 +214,21 @@ class HistoireTest(unittest.TestCase):
         self.passe(pc={"releves": [[2, 5, 5], [3, 100, 1], [4, 50, 1]], "down": 9})
         self.assertEqual([list(j) for j in self.h.details("pc")["jours"]], [["2026-01-05", 150, 2, 300, 0]])
 
+    def test_releves_de_la_box_tels_qu_allinone_les_envoie(self):
+        """15 minutes de relevés à chaque lecture : chacun compte une seule fois, et le total n'est pas estimé."""
+        def lire(fin):
+            c = carte()
+            a = next(x for x in c["appareils"] if x["nom"] == "Prise")
+            a["debit"] = {**a["debit"], "source": "releves_livebox", "releves": [[dt.datetime.fromtimestamp(fin - 30 * k, dt.timezone.utc).isoformat(), 300, 30] for k in reversed(range(30))]}
+            e = maison.traduire(c, reglages())
+            i = next(x["id"] for x in e["appareils"] if x["nom"] == "Prise")
+            self.h.noter({i: e["mesures"][i]})
+            return i
+        lire(self.t)
+        self.t += 300
+        i = lire(self.t)
+        self.assertEqual([list(j) for j in self.h.details(i)["jours"]], [["2026-01-05", 3000, 300, 300, 0]])
+
     def test_absent_et_trou_ne_se_confondent_pas(self):
         self.passe(tel={"d": 0, "u": 0})
         self.passe(tel={"actif": False})
@@ -304,12 +319,13 @@ class FausseMaison(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
-    recues, statut = [], 200
+    recues, statut, erreur, duree = [], 200, None, 0
 
     def do_POST(self):
         recu = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         type(self).recues.append((self.path, self.headers["Authorization"], recu))
-        b = json.dumps({"ok": self.statut == 200}).encode()
+        time.sleep(self.duree)
+        b = json.dumps({"error": self.erreur} if self.erreur else {"ok": self.statut == 200}).encode()
         self.send_response(self.statut)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
@@ -559,7 +575,7 @@ class AccesTest(unittest.TestCase):
         self.assertEqual(FausseMaison.recues, [])                            # préparer ne fait rien
         conf = dire("preparer", jeton, prise, "couper")["confirmation"]
         self.assertEqual(dire("agir", jeton, conf), {"ok": True})
-        self.assertFalse(dire("agir", jeton, conf)["ok"])
+        self.assertEqual(dire("agir", jeton, conf), {"ok": True})            # redemander le résultat n'envoie rien de plus
         self.assertEqual(FausseMaison.recues, [("/api/network/map/commande", f"Bearer {CODE}",
                                                {"id": "mac:02:00:00:00:00:03", "genre": "appareil", "commande": "couper", "demande": conf})])
         tard = dire("preparer", jeton, prise, "couper")["confirmation"]
@@ -568,10 +584,34 @@ class AccesTest(unittest.TestCase):
         for statut, mot in ((403, "interdit"), (502, "ne répond pas"), (500, "500")):
             FausseMaison.statut = statut
             self.assertIn(mot, dire("agir", jeton, dire("preparer", jeton, prise, "couper")["confirmation"])["erreur"])
+        # Les mots d'allinone sont montrés, sauf pour le code refusé
+        self.addCleanup(setattr, FausseMaison, "erreur", None)
+        FausseMaison.erreur = "« Prise » ne répond pas : l'état relu n'a pas changé"
+        for statut, mot in ((400, "relu"), (502, "relu"), (401, "code de la carte")):
+            FausseMaison.statut = statut
+            self.assertIn(mot, dire("agir", jeton, dire("preparer", jeton, prise, "couper")["confirmation"])["erreur"])
         # En direct, une demande venue d'un autre site n'a pas l'en-tête de la carte
         cookie = self.saisir(url, self.ACCES)[2]["Set-Cookie"].split(";")[0]
         self.assertEqual(dire("preparer", prise, "couper", Cookie=cookie), 403)
         self.assertTrue(dire("preparer", prise, "couper", Cookie=cookie, X_Carte="1")["ok"])
+
+    def test_commande_lente_suivie_sans_la_renvoyer(self):
+        """allinone peut mettre 100 s à répondre, les relais des portails coupent à 7 s."""
+        url, p, c = self.ouvrir(self.ACCES), {"Authorization": f"Bearer {CODE}"}, carte()
+        c["appareils"][3]["commandes"] = ["couper"]
+        FausseMaison.reponse, FausseMaison.recues, FausseMaison.statut, FausseMaison.duree = (200, c), [], 200, 0.6
+        self.addCleanup(setattr, FausseMaison, "duree", 0)
+        jeton = json.loads(self.demande(self.preuve(url, self.ACCES), **p)[1])["jeton"]
+        etat = json.loads(self.demande(f"{url}/api/etat/{jeton}", **p)[1])
+        prise = base64.urlsafe_b64encode(next(a["id"] for a in etat["appareils"] if a["nom"] == "Prise").encode()).decode().rstrip("=")
+        conf = json.loads(self.demande(f"{url}/api/preparer/{jeton}/{prise}/couper", **p)[1])["confirmation"]
+        with patch("serveur.__main__.ATTENTE", 0.1):
+            reponses = [json.loads(self.demande(f"{url}/api/agir/{jeton}/{conf}", **p)[1])]
+            while reponses[-1].get("encours") and len(reponses) < 50:
+                reponses.append(json.loads(self.demande(f"{url}/api/agir/{jeton}/{conf}", **p)[1]))
+        self.assertEqual([reponses[0], reponses[-1]], [{"encours": True}, {"ok": True}])
+        self.assertEqual(len(FausseMaison.recues), 1)
+        self.assertGreaterEqual(maison.ATTENTE_COMMANDE, 100)
 
     def test_portail_trop_de_codes_faux(self):
         url, p = self.ouvrir(self.ACCES), {"Authorization": f"Bearer {CODE}"}

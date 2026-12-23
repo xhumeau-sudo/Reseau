@@ -83,18 +83,33 @@ def _permises(x: dict, genre: str) -> list[str]:
     return [c for c in connues if c in annoncees] if isinstance(annoncees, list) and not interdit else []
 
 
+ATTENTE_COMMANDE = 100     # secondes : allinone relit l'appareil avant de dire « fait », et un conteneur met du temps à repartir
+
+
+def _raison(exc) -> str:
+    """Pourquoi allinone n'a pas fait la commande, dans ses mots s'il les donne."""
+    try:
+        dite = json.loads(exc.read(4000)).get("error")
+    except (OSError, ValueError, AttributeError):
+        dite = None
+    if exc.code != 401 and isinstance(dite, str) and dite.strip():
+        return dite.strip().rstrip(".")[:200]
+    return {400: "All-in-One n'a pas compris la demande", 401: "All-in-One refuse le code de la carte", 403: "All-in-One interdit cette commande",
+            404: "All-in-One ne connaît pas cet élément", 429: "trop de commandes, attends une minute",
+            502: "l'appareil ne répond pas"}.get(exc.code, f"erreur {exc.code} d'All-in-One")
+
+
 def commander(adresse: str, code: str, cible: dict, commande: str, demande: str) -> None:
     """Une commande, envoyée une seule fois. Lève ErreurMaison avec la raison si elle n'est pas faite."""
     corps = json.dumps({"id": cible["id"], "genre": cible["genre"], "commande": commande, "demande": demande}).encode()
     req = urllib.request.Request(adresse.rstrip("/") + "/api/network/map/commande", corps, method="POST",
                                  headers={"Authorization": f"Bearer {code}", "Content-Type": "application/json"})
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=8) as r:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=ATTENTE_COMMANDE) as r:
             if json.loads(r.read()).get("ok") is not True:
                 raise ErreurMaison("All-in-One n'a pas confirmé la commande")
     except urllib.error.HTTPError as exc:
-        raise ErreurMaison({401: "All-in-One refuse le code de la carte", 403: "All-in-One interdit cette commande", 404: "All-in-One ne connaît pas cet élément",
-                            429: "trop de commandes, attends une minute", 502: "l'appareil ne répond pas"}.get(exc.code, f"erreur {exc.code} d'All-in-One")) from None
+        raise ErreurMaison(_raison(exc)) from None
     except (OSError, ValueError, AttributeError) as exc:
         log.warning("Commande sans réponse : %s", type(exc).__name__)
         raise ErreurMaison("pas de réponse d'All-in-One, regarde si c'est fait avant de recommencer") from None

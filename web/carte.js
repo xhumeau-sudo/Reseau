@@ -494,7 +494,7 @@
   async function confirmer(ici, id, x, nom, verbe, lampe) {
     const effet = x === "couper" && !lampe ? " Ce qui est branché dessus s'éteint." : x === "redemarrer" ? " Il sera coupé un court moment." : "";
     const demander = async (...a) => { const r = await api(...a); if (r.status === 403) { garder(""); entree(true); } if (!r.ok) throw r.status; return r.json(); };
-    const rate = (e) => { if (ordre.id === ici) { dit("Pas fait : " + e + "."); revenir(ici, 6000); } };
+    const rate = (e) => { if (ordre.id === ici) { dit("Pas confirmé : " + e + "."); revenir(ici, 6000); } };
     ordre.confirme = 1; dit("Un instant…");
     try {
       const p = enExemple ? { ok: true } : await demander("preparer", b64(id), x); if (ordre.id !== ici) return;
@@ -502,7 +502,12 @@
       dit(`${verbe} « ${nom} » ?${effet}`, bouton("Oui, " + verbe.toLowerCase(), async () => {
         clearTimeout(ordre.confirme); ordre.confirme = 1; dit("Envoi…");
         try {
-          const r = enExemple ? { ok: true } : await demander("agir", p.confirmation); if (!r.ok) return rate(r.erreur);
+          let r = enExemple ? { ok: true } : await demander("agir", p.confirmation);
+          for (const fin = Date.now() + 130000; r.encours && Date.now() < fin;) {      // la même confirmation : rien n'est envoyé deux fois
+            if (ordre.id === ici) dit("Envoyé. All-in-One vérifie que c'est fait, jusqu'à deux minutes…");
+            r = await demander("agir", p.confirmation);
+          }
+          if (r.encours) throw 0; if (!r.ok) return rate(r.erreur);
           if (ordre.id === ici) { dit("Commande faite. L'état affiché suit dans les 30 secondes."); revenir(ici, 6000); }
         } catch { rate("pas de réponse, regarde si c'est fait avant de recommencer"); }
       }, "oui"), bouton("Annuler", () => revenir(ici)));

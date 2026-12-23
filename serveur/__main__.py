@@ -22,6 +22,7 @@ SESSION, DEFI = 1800, 120   # secondes : le code reste valable 30 minutes après
 WEB = Path(__file__).resolve().parent.parent / "web"
 ENTREE = (WEB / "entree.html").read_text(encoding="utf-8")
 CONFIRMER = 30         # secondes pour confirmer une commande ; une confirmation ne sert qu'une fois
+ATTENTE, GARDER = 5, 600   # secondes : réponse à la page au plus tard (les relais coupent à 7 s) ; résultat d'une commande gardé
 COOKIE = "carte_acces"
 # Rien de la maison dedans : l'écran de saisie et l'icône de l'écran d'accueil en ont besoin avant le code
 PUBLICS = {"/manifest.webmanifest", "/icone-192.png", "/icone-512.png"}
@@ -41,6 +42,7 @@ def fabrique(releve, code: str, portail: str = ""):
 
     defis, acces, confirmations = {}, {}, {}      # valeur aléatoire -> heure limite
     a_faire = {}                            # confirmation -> (élément, commande)
+    resultats = {}                          # confirmation -> {le, fini, reponse} : commandes envoyées à allinone
     faux, verrou = {}, threading.Lock()     # adresse -> {code faux (empreinte): heure}
 
     def donner(ou: dict, duree: int) -> str:
@@ -51,6 +53,35 @@ def fabrique(releve, code: str, portail: str = ""):
             v = secrets.token_urlsafe(24)
             ou[v] = t + duree
             return v
+
+    def agir(conf: str) -> dict:
+        """Envoie la commande une seule fois, à part : allinone peut mettre 100 s à répondre. La page redemande avec la même
+        confirmation tant que la réponse est « encours »."""
+        with verrou:
+            t = time.monotonic()
+            for k in [k for k, r in resultats.items() if r["fini"].is_set() and r["le"] < t - GARDER]:
+                del resultats[k]
+            r = resultats.get(conf)
+            if not r:
+                bon, quoi_faire = confirmations.pop(conf, 0) >= t, a_faire.pop(conf, None)
+                if not (bon and quoi_faire):
+                    return {"ok": False, "erreur": "confirmation trop tardive, recommence"}
+                r = resultats[conf] = {"le": t, "fini": threading.Event(), "reponse": None}
+                threading.Thread(target=executer, args=(r, quoi_faire, conf), daemon=True).start()
+        return r["reponse"] if r["fini"].wait(ATTENTE) else {"encours": True}
+
+    def executer(r: dict, quoi_faire: tuple, conf: str) -> None:
+        try:
+            releve.commander(*quoi_faire, conf)
+            r["reponse"] = {"ok": True}
+            logging.info("Commande faite : %s", quoi_faire[1])
+        except ErreurMaison as exc:
+            r["reponse"] = {"ok": False, "erreur": str(exc)}
+        except Exception:
+            logging.exception("Commande interrompue")
+            r["reponse"] = {"ok": False, "erreur": "résultat inconnu, regarde si c'est fait avant de recommencer"}
+        finally:
+            r["fini"].set()
 
     def vivant(jeton: str) -> bool:
         with verrou:
@@ -135,16 +166,7 @@ def fabrique(releve, code: str, portail: str = ""):
                         a_faire[c] = (ident, args[1])
                     return self._json({"ok": True, "confirmation": c})
                 if quoi == "agir" and len(args) == 1:
-                    with verrou:
-                        bon, quoi_faire = confirmations.pop(args[0], 0) >= time.monotonic(), a_faire.pop(args[0], None)
-                    if not (bon and quoi_faire):
-                        return self._json({"ok": False, "erreur": "confirmation trop tardive, recommence"})
-                    try:
-                        releve.commander(*quoi_faire, args[0])
-                    except ErreurMaison as exc:
-                        return self._json({"ok": False, "erreur": str(exc)})
-                    logging.info("Commande faite : %s", quoi_faire[1])
-                    return self._json({"ok": True})
+                    return self._json(agir(args[0]))
                 choix = histoire and {("place", 3): lambda i, x, y: histoire.placer(_texte(i), int(x), int(y)), ("ranger", 0): histoire.ranger,
                                       ("connu", 1): lambda i: histoire.reconnaitre(_texte(i))}.get((quoi, len(args)))
                 if choix and not ecrire:
