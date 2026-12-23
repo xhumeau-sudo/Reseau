@@ -1,0 +1,380 @@
+"use strict";
+{
+  const $ = (id) => document.getElementById(id);
+  const C = { down: "#4db5ff", up: "#ff8d4d", disque: "#ffd24d", service: "#3ddc97", invite: "#b18cff", wifi: "#45c8e8", cable: "#8fb4ff", panne: "#ff5d6c", doux: "#9fb0c9" };
+  const calme = matchMedia("(prefers-reduced-motion: reduce)");
+  const enExemple = window.EXEMPLE || /[?&]exemple\b/.test(location.search);
+
+  // ---------- textes ----------
+  const nb = (x) => x.toLocaleString("fr-FR", { maximumFractionDigits: x < 10 ? 1 : 0 });
+  const debit = (o) => { if (o == null) return "–"; const b = o * 8; if (b > 0 && b < 1e3) return "< 1 kb/s"; return b >= 1e9 ? nb(b / 1e9) + " Gb/s" : b >= 1e6 ? nb(b / 1e6) + " Mb/s" : nb(Math.round(b / 1e3)) + " kb/s"; };
+  const octets = (o) => (o == null ? "–" : o >= 1e6 ? nb(o / 1e6) + " Mo/s" : nb(Math.round(o / 1e3)) + " ko/s");
+  const sens = (n) => `↓ ${debit(n.down)}  ↑ ${debit(n.up)}`;
+  const court = (t, n) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
+  const connexions = (n) => (n ? `${n} connexion${n > 1 ? "s" : ""}` : "au repos");
+
+  // ---------- dessin de chaque appareil, d'après son nom et son type ----------
+  const GENRES = [
+    ["decodeur", /d[ée]codeur|set.?top|stb|chromecast|fire.?tv|apple.?tv|shield/], ["tele", /\btv\b|t[ée]l[ée]vis|bravia|webos/],
+    ["montre", /watch|montre/], ["tablette", /ipad|tablet|\btab\b/], ["telephone", /iphone|phone|t[ée]l[ée]phone|galaxy|pixel|redmi|xiaomi|oneplus|huawei|mobile|android/],
+    ["camera", /cam[ée]ra|\bcam\b|eufy|t8400|ring|sonnette/], ["aspirateur", /roomba|irobot|aspirateur|vacuum/],
+    ["enceinte", /nest|google.?home|echo|alexa|sonos|enceinte|speaker|homepod/], ["ampoule", /lamp|ampoule|spot|bulb|hue|lumi[èe]re|light/],
+    ["prise", /prise|plug|tuya|socket|eightree/], ["compteur", /denky|linky|tasmota|compteur/], ["volet", /tahoma|somfy|volet/],
+    ["imprimante", /print|imprimante|epson|canon|brother|\bhp\b|deskjet|envy/], ["console", /playstation|\bps[45]\b|xbox|nintendo|switch|console/],
+    ["repeteur", /r[ée]p[ée]teur|repeater|extender|mesh/], ["nas", /\bnas\b|synology|diskstation/], ["thermostat", /thermostat|netatmo|tado/],
+    ["bureau", /desktop|\bpc\b(?!.*port)|imac|tour\b/], ["ordinateur", /laptop|portable|macbook|computer|ordinateur|\bpc\b/]];
+  const icone = (a) => (ICONES[a.icone] ? a.icone : (GENRES.find(([, r]) => r.test(a.nom.toLowerCase())) || GENRES.find(([, r]) => r.test((a.type || "").toLowerCase())) || ["appareil"])[0]);
+  const chemins = {};
+  const trace = (k) => (chemins[k] ||= new Path2D(ICONES[k] || ICONES.appareil));
+
+  // ---------- état ----------
+  let etat = null, noeuds = [], liens = [], sol = null, choisi = null, absents = false, plan = "";
+  let larg = 0, haut = 0, dpr = 1, ky = 0.57, cam = { s: 20, x: 0, y: 0 }, ajuste = true, recu = 0;
+  const cv = { fond: $("fond"), flux: $("flux"), objets: $("objets") };
+  const cx = Object.fromEntries(Object.entries(cv).map(([k, c]) => [k, c.getContext("2d")]));
+
+  // ---------- plan : cases (i, j) ; k = i - j va de gauche à droite, s = i + j de haut en bas ----------
+  const PAS = 1.8;
+  const pos = (s, k) => ({ x: ((s + k) / 2) * PAS, y: ((s - k) / 2) * PAS });
+  function remplir(liste, s0, k0, k1, saute = () => false) {
+    let s = s0; const out = []; let reste = liste.length;
+    while (reste > 0) {
+      const ks = [];
+      for (let k = k0; k <= k1; k++) if (((k + s) % 2 + 2) % 2 === 0 && !saute(s, k)) ks.push(k);
+      ks.sort((a, b) => Math.abs(a - (k0 + k1) / 2) - Math.abs(b - (k0 + k1) / 2));
+      const pris = ks.slice(0, reste).sort((a, b) => a - b);
+      for (const k of pris) out.push([s, k]);
+      reste -= pris.length; s++;
+    }
+    return { places: out, fin: s - 1 };
+  }
+
+  function construire() {
+    const e = etat, portrait = larg < haut * 1.05;
+    ky = portrait ? 0.7 : 0.57;
+    const kM = portrait ? 4 : 8;
+    const vus = e.appareils.filter((a) => a.actif || absents);
+    const filaires = vus.filter((a) => a.lien === "cable" || a.lien === "autre"), ondes = vus.filter((a) => a.lien === "wifi" || a.lien === "invite");
+    noeuds = []; liens = [];
+    const N = (o, s, k) => { const n = { t: 0.5, h: 7, ...o, ...pos(s, k), cle: o.id }; noeuds.push(n); return n; };
+    const L = (de, a, o) => liens.push({ de, a, pts: route(de, a, o.droit), ...o });
+
+    const web = N({ id: "internet", nom: "Internet", genre: "globe", couleur: C.down, infra: 1, donnees: e.internet, icone: "internet" }, portrait ? 1.4 : 0, 0);
+    const box = N({ id: "livebox", nom: e.internet.modele || "Livebox", icone: "livebox", couleur: "#ff8d4d", t: 0.7, h: 10, infra: 1, donnees: e.internet }, 4, 0);
+    L(web, box, { droit: 1, genre: "net", donnees: () => etat.internet });
+    let bas = 5;
+    if (filaires.length) {
+      const r = remplir(filaires, 5, -kM, -1);
+      filaires.forEach((a, i) => { const n = N({ id: a.id, nom: a.nom, icone: icone(a), couleur: C.cable, appareil: a }, ...r.places[i]); L(box, n, { genre: "net", donnees: () => n.appareil }); });
+      bas = Math.max(bas, r.fin);
+    }
+    if (e.nas) {
+      const nas = N({ id: "nas", nom: e.nas.nom, icone: "nas", couleur: C.service, t: 0.85, h: 20, infra: 1, nas: e.nas }, 6, 2);
+      L(box, nas, { genre: "net", donnees: () => etat.nas });
+      const dq = remplir(e.nas.disques, 4, portrait ? 3 : 4, portrait ? 4 : 7);
+      e.nas.disques.forEach((d, i) => { const n = N({ id: "d:" + d.nom, nom: "Disque " + (i + 1), icone: "disque", couleur: C.disque, disque: d }, ...dq.places[i]); L(nas, n, { genre: "disque", donnees: () => ({ down: n.disque.ecriture, up: n.disque.lecture }) }); });
+      const sv = remplir(e.nas.services, 8, 1, kM, (s, k) => portrait ? false : k < 2);
+      e.nas.services.forEach((d, i) => { const n = N({ id: "s:" + d.nom, nom: d.nom, icone: ICONES[d.icone] ? d.icone : "serveur", couleur: d.couleur || C.service, service: d }, ...sv.places[i]); L(nas, n, { genre: "service", donnees: () => n.service }); });
+      bas = Math.max(bas, 7, e.nas.services.length ? sv.fin : 0, e.nas.disques.length ? dq.fin : 0);
+    }
+    if (ondes.length) {
+      const s = bas + (bas % 2 ? 1 : 2) - (portrait ? 0 : 2 * (bas > 8)), k0 = portrait ? 0 : e.nas ? -4 : 0;
+      const ap = N({ id: "wifi", nom: "Wi-Fi", icone: "wifi", couleur: C.wifi, genre: "ondes", infra: 1 }, s, k0);
+      L(box, ap, { genre: "net", donnees: () => sommeWifi() });
+      const r = remplir(ondes, s + 1, portrait ? -kM : -kM - 1, portrait ? kM : e.nas ? 1 : kM);
+      ondes.forEach((a, i) => { const n = N({ id: a.id, nom: a.nom, icone: icone(a), couleur: a.lien === "invite" ? C.invite : C.wifi, appareil: a, zone: a.lien }, ...r.places[i]); L(ap, n, { genre: "ondes", donnees: () => n.appareil }); });
+    }
+    const xs = noeuds.map((n) => n.x), ys = noeuds.map((n) => n.y), m = 1.5;
+    sol = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m];
+    noeuds.sort((a, b) => a.x + a.y - b.x - b.y);
+  }
+
+  // Tracé à angles droits, entre les rangées : ne passe sous aucun autre appareil
+  function route(a, b, droit) {
+    const h = PAS / 2, p = [[a.x, a.y]];
+    if (droit) { p.push([a.x, b.y], [b.x, b.y]); return p; }
+    const xa = a.x + h * (b.x < a.x ? -1 : 1), yv = a.y + h, xv = b.x - h;
+    p.push([xa, a.y], [xa, yv], [xv, yv], [xv, b.y], [b.x, b.y]);
+    return p.filter((q, i) => !i || q[0] !== p[i - 1][0] || q[1] !== p[i - 1][1]);
+  }
+  const sommeWifi = () => {
+    const w = etat.appareils.filter((a) => a.actif && (a.lien === "wifi" || a.lien === "invite") && a.down != null);
+    return w.length ? { down: w.reduce((s, a) => s + a.down, 0), up: w.reduce((s, a) => s + (a.up || 0), 0) } : { down: null, up: null };
+  };
+
+  // ---------- projection et cadrage ----------
+  const P = (x, y, z = 0) => [cam.x + (x - y) * cam.s, cam.y + (x + y) * ky * cam.s - (z * cam.s) / 24];
+  function cadrer() {
+    const a = noeuds.map((n) => n.x - n.y), b = noeuds.map((n) => (n.x + n.y) * ky);
+    const a0 = Math.min(...a) - 1.6, a1 = Math.max(...a) + 1.6, b0 = Math.min(...b) - 1.3, b1 = Math.max(...b) + 1.5, marge = 40;   // marge : étiquette d'Internet
+    const s = Math.min(larg / (a1 - a0), (haut - marge) / (b1 - b0), 46);
+    cam = { s, x: larg / 2 - ((a0 + a1) / 2) * s, y: (haut + marge) / 2 - ((b0 + b1) / 2) * s, base: s };
+    ajuste = true;
+  }
+
+  // ---------- dessin ----------
+  const poly = (c, pts) => { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); };
+  function peindreFond() {
+    const c = cx.fond; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, larg, haut);
+    const [x0, y0, x1, y1] = sol, coins = [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)];
+    const g = c.createLinearGradient(0, coins[0][1], 0, coins[2][1]); g.addColorStop(0, "#1b2a45"); g.addColorStop(1, "#131f35");
+    poly(c, [coins[3], coins[2], coins[1], ...[P(x1, y0, -14), P(x1, y1, -14), P(x0, y1, -14)]]); c.closePath(); c.fillStyle = "#0c1526"; c.fill();
+    poly(c, coins); c.closePath(); c.fillStyle = g; c.fill(); c.strokeStyle = "#38507a"; c.lineWidth = 1; c.stroke();
+    c.beginPath(); c.strokeStyle = "#ffffff0c";
+    for (let x = Math.ceil(x0); x < x1; x++) { c.moveTo(...P(x, y0)); c.lineTo(...P(x, y1)); }
+    for (let y = Math.ceil(y0); y < y1; y++) { c.moveTo(...P(x0, y)); c.lineTo(...P(x1, y)); }
+    c.stroke();
+    for (const n of noeuds) if (n.zone) {
+      const d = PAS / 2; poly(c, [P(n.x - d, n.y - d), P(n.x + d, n.y - d), P(n.x + d, n.y + d), P(n.x - d, n.y + d)]);
+      c.fillStyle = (n.zone === "invite" ? C.invite : C.wifi) + "17"; c.fill();
+    }
+    c.lineJoin = "round";
+    for (const l of liens) {
+      const mort = (l.a.appareil && !l.a.appareil.actif) || (l.a.service && !l.a.service.ok);
+      const col = l.genre === "disque" ? C.disque : l.genre === "service" ? C.service : l.genre === "ondes" ? l.a.couleur : C.cable;
+      l.ecran = l.pts.map(([x, y]) => P(x, y)); l.cumul = [0];
+      for (let i = 1; i < l.ecran.length; i++) l.cumul.push(l.cumul[i - 1] + Math.hypot(l.ecran[i][0] - l.ecran[i - 1][0], l.ecran[i][1] - l.ecran[i - 1][1]));
+      poly(c, l.ecran); c.setLineDash(l.genre === "ondes" || l.genre === "service" ? [2, 5] : []);
+      c.lineCap = "round"; c.strokeStyle = (mort ? "#5b6b85" : col) + (l.genre === "ondes" || mort ? "50" : "70"); c.lineWidth = l.genre === "net" ? 2 : 1.6; c.stroke();
+    }
+    c.setLineDash([]);
+  }
+
+  function bloc(c, n, mort) {
+    const { x, y, t } = n, h = n.h, col = mort ? "#56657e" : n.couleur;
+    const face = (pts, f) => { poly(c, pts); c.closePath(); c.fillStyle = f; c.fill(); };
+    face([P(x - t, y + t), P(x + t, y + t), P(x + t, y + t, h), P(x - t, y + t, h)], "#22314d");
+    face([P(x + t, y - t), P(x + t, y + t), P(x + t, y + t, h), P(x + t, y - t, h)], "#17233a");
+    const haut = [P(x - t, y - t, h), P(x + t, y - t, h), P(x + t, y + t, h), P(x - t, y + t, h)];
+    const g = c.createLinearGradient(haut[3][0], 0, haut[1][0], 0); g.addColorStop(0, "#4a5f86"); g.addColorStop(1, "#2c3c5b");
+    face(haut, g); c.strokeStyle = "#7f98c455"; c.lineWidth = 1; c.stroke();
+    c.lineWidth = Math.max(1.5, cam.s / 14); c.strokeStyle = col; c.lineCap = "round";
+    poly(c, [P(x - t, y + t, 1), P(x + t, y + t, 1), P(x + t, y - t, 1)]); c.stroke();
+    if (h > 14) { c.lineWidth = 1; c.strokeStyle = col + "80"; for (const z of [7, 13]) { poly(c, [P(x - t, y + t, z), P(x + t, y + t, z), P(x + t, y - t, z)]); c.stroke(); } }
+  }
+
+  function dessinIcone(c, k, x, y, taille, col) {
+    c.save(); c.translate(x - taille / 2, y - taille / 2); c.scale(taille / 24, taille / 24); c.fillStyle = col; c.fill(trace(k)); c.restore();
+  }
+
+  function sousTitre(n) {
+    if (n.id === "internet") return etat.internet.enligne ? sens(etat.internet) : "hors ligne";
+    if (n.id === "nas") return sens(n.nas);
+    if (n.id === "wifi") { const nbre = etat.appareils.filter((a) => a.actif && (a.lien === "wifi" || a.lien === "invite")).length; return `${nbre} appareil${nbre > 1 ? "s" : ""}`; }
+    return "";
+  }
+
+  function peindreObjets() {
+    const c = cx.objets; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, larg, haut);
+    const boites = [], dessins = [], hors = (r, l) => l.every((b) => r[0] >= b[2] || r[2] <= b[0] || r[1] >= b[3] || r[3] <= b[1]), libre = (r) => hors(r, boites);
+    for (const n of noeuds) {
+      const mort = n.appareil ? !n.appareil.actif : n.service ? !n.service.ok : n.id === "internet" && !etat.internet.enligne;
+      const [x, y] = P(n.x, n.y), T = cam.s;
+      n.px = x; n.py = y; n.r = Math.max(20, n.t * T * 1.1);
+      if (n.id === choisi) { c.beginPath(); c.ellipse(x, y, T * (n.t + 0.55), T * (n.t + 0.55) * ky, 0, 0, 7); c.fillStyle = "#4db5ff33"; c.fill(); c.strokeStyle = C.down; c.lineWidth = 2; c.stroke(); }
+      if (n.genre === "globe") {
+        const cy = y - T * 0.45, g = c.createRadialGradient(x, cy, 0, x, cy, T * 1.5); g.addColorStop(0, (mort ? C.panne : C.down) + "66"); g.addColorStop(1, "#4db5ff00");
+        c.fillStyle = g; c.fillRect(x - T * 1.5, cy - T * 1.5, T * 3, T * 3); dessinIcone(c, "internet", x, cy, T * 1.5, mort ? C.panne : "#a9dcff"); n.haut = cy - T * 0.8;
+      } else if (n.genre === "ondes") {
+        c.setLineDash([3, 5]); c.strokeStyle = C.wifi + "99"; c.lineWidth = 1.3;
+        for (const r of [0.75, 1.15]) { c.beginPath(); c.ellipse(x, y, T * r, T * r * ky, 0, 0, 7); c.stroke(); }
+        c.setLineDash([]); dessinIcone(c, "wifi", x, y - T * 0.15, T * 0.95, "#b8f1ff"); n.haut = y - T * 0.6;
+      } else {
+        c.globalAlpha = mort && n.appareil ? 0.5 : 1; bloc(c, n, mort);
+        const z = (n.h * T) / 24, ti = T * (n.t > 0.6 ? 1.05 : 0.82), yi = y - z - ti * 0.24;
+        dessinIcone(c, n.icone, x, yi + 1.5, ti, "#0a1120"); dessinIcone(c, n.icone, x, yi, ti, n.service && mort ? C.panne : mort ? "#8594ad" : n.disque ? "#ffe08a" : "#f1f6ff");
+        c.globalAlpha = 1; n.haut = yi - ti / 2;
+      }
+      dessins.push([x - T * 0.38, n.haut + 1, x + T * 0.38, y]);
+    }
+    // Étiquettes : l'essentiel d'abord ; une étiquette qui n'a pas de place s'affiche en zoomant (le toucher marche toujours)
+    const rang = (n) => (n.id === choisi ? 0 : n.infra ? 1 : n.service && !n.service.ok ? 2 : n.appareil && !n.appareil.actif ? 4 : 3);
+    c.textBaseline = "middle"; c.textAlign = "left";
+    for (const n of [...noeuds].sort((a, b) => rang(a) - rang(b))) {
+      const f = n.infra ? 13 : cam.s < 24 ? 10.5 : 12, st = sousTitre(n);
+      c.font = `600 ${f}px Roboto, system-ui, sans-serif`; let nom = court(n.nom, 26), w = c.measureText(nom).width;
+      const place = n.infra || n.id === choisi ? 220 : 2 * PAS * cam.s - 14;      // la largeur jusqu'au voisin de la même rangée
+      for (let i = nom.length - 1; w > place && i > 3; i--) { nom = court(n.nom, i); w = c.measureText(nom).width; }
+      if (st) { c.font = `${f - 1}px Roboto, system-ui, sans-serif`; w = Math.max(w, c.measureText(st).width); }
+      const lw = w + 13, lh = st ? f * 2.9 : f + 6, bas = n.py + n.t * cam.s * ky + 4;
+      const essais = [[n.px - lw / 2, n.haut - lh - 2], [n.px - lw / 2, bas], [n.px + n.t * cam.s + 5, n.py - lh / 2], [n.px - n.t * cam.s - 5 - lw, n.py - lh / 2]].slice(0, n.infra ? 4 : 2);
+      const places = essais.map(([x, y]) => { const X = Math.max(3, Math.min(larg - lw - 3, x)); return [X, y, X + lw, y + lh]; }).filter(libre);
+      const ici = (n.infra && places.find((r) => hors(r, dessins))) || places[0];          // de préférence sans cacher un dessin
+      if (!ici) continue;
+      boites.push(ici); const [x, y] = ici, panne = n.service && !n.service.ok, absent = n.appareil && !n.appareil.actif;
+      c.beginPath(); c.roundRect(x, y, lw, lh, 4); c.fillStyle = "#0b1424e0"; c.fill();
+      if (n.infra) { c.strokeStyle = "#34496e"; c.lineWidth = 1; c.stroke(); }
+      c.fillStyle = panne ? C.panne : absent ? "#5b6b85" : n.couleur; c.fillRect(x + 3, y + 3, 2.5, lh - 6);
+      c.font = `600 ${f}px Roboto, system-ui, sans-serif`; c.fillStyle = absent ? C.doux : "#eef4ff"; c.fillText(nom, x + 9, st ? y + f * 0.85 + 1 : y + lh / 2 + 0.5);
+      if (st) { c.font = `${f - 1}px Roboto, system-ui, sans-serif`; c.fillStyle = "#b9c8df"; c.fillText(st, x + 9, y + f * 2.05 + 1); }
+    }
+  }
+
+  // ---------- flux : plus le débit est fort, plus les points vont vite et sont gros ----------
+  const halo = {};
+  function point(col) {
+    if (halo[col]) return halo[col];
+    const k = document.createElement("canvas"); k.width = k.height = 32; const c = k.getContext("2d"), g = c.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, "#fff"); g.addColorStop(0.25, col); g.addColorStop(1, col + "00"); c.fillStyle = g; c.fillRect(0, 0, 32, 32); return (halo[col] = k);
+  }
+  const force = (o) => (o == null || o < 25 ? 0 : Math.min(1, Math.max(0.06, (Math.log10(o * 8) - 2.3) / 5.7)));
+  function flux(dt) {
+    const c = cx.flux; c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, larg, haut); c.globalCompositeOperation = "lighter";
+    for (const l of liens) {
+      if (!l.ecran) continue;
+      const d = l.donnees() || {}, tot = l.cumul.at(-1), col = l.genre === "disque" ? C.disque : l.a.zone === "invite" ? C.invite : null;
+      const voies = l.genre === "service" ? [["a", d.ok && d.connexions ? 0.28 : 0, C.service, 1]] : [["d", force(d.down), col || C.down, 1], ["u", force(d.up), col || C.up, -1]];
+      l.v ||= {};
+      for (const [k, cible, couleur, dir] of voies) {
+        const v = (l.v[k] ||= { f: 0, p: Math.random() * 40 });
+        v.f += (cible - v.f) * Math.min(1, dt * 1.5); if (v.f < 0.02) continue;
+        const pas = 34, taille = (2.2 + 4.8 * v.f) * Math.min(1.6, cam.s / 22 + 0.25);
+        if (!calme.matches) v.p = (v.p + dt * (14 + 95 * v.f)) % pas;
+        c.globalAlpha = 0.35 + 0.65 * v.f; let i = 1;
+        for (let q = v.p; q < tot; q += pas) {
+          const m = dir > 0 ? q : tot - q;
+          if (dir > 0) while (l.cumul[i] < m) i++; else { i = 1; while (l.cumul[i] < m) i++; }
+          const [x0, y0] = l.ecran[i - 1], [x1, y1] = l.ecran[i], r = (m - l.cumul[i - 1]) / (l.cumul[i] - l.cumul[i - 1] || 1);
+          c.drawImage(point(couleur), x0 + (x1 - x0) * r - taille, y0 + (y1 - y0) * r - taille + (dir > 0 ? -1.2 : 1.2), taille * 2, taille * 2);
+        }
+      }
+    }
+    c.globalAlpha = 1; c.globalCompositeOperation = "source-over";
+  }
+  let avant = 0;
+  function boucle(t) { const dt = Math.min(0.1, (t - avant) / 1000 || 0); avant = t; if (etat && larg) flux(dt); requestAnimationFrame(boucle); }
+
+  let aPeindre = false;
+  function repeindre() { if (aPeindre) return; aPeindre = true; requestAnimationFrame(() => { aPeindre = false; if (etat && larg) { peindreFond(); peindreObjets(); } }); }
+  function taille() {
+    const r = $("scene").getBoundingClientRect(); if (!r.width || !r.height) return;
+    larg = r.width; haut = r.height; dpr = Math.min(3, devicePixelRatio || 1);
+    for (const c of Object.values(cv)) { c.width = Math.round(larg * dpr); c.height = Math.round(haut * dpr); }
+    if (etat) { construire(); if (ajuste) cadrer(); repeindre(); }
+  }
+
+  // ---------- fiche et liste ----------
+  const ligne = (a, b) => { const d = document.createElement("div"); d.className = "l"; for (const t of [a, b]) { const s = document.createElement("span"); s.textContent = t; d.append(s); } return d; };
+  function lignes(n) {
+    if (n.appareil) {
+      const a = n.appareil, o = [];
+      if (!a.actif) o.push(["Absent", a.vu ? "vu le " + new Date(a.vu).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : ""]);
+      else if (a.partage) o.push([`Prise partagée par ${a.partage.appareils} appareils`, sens(a.partage)]);
+      else o.push(["Débit", a.down == null ? "non mesuré" : sens(a)]);
+      o.push([{ cable: "Câble", wifi: "Wi-Fi", invite: "Wi-Fi invité", autre: "Liaison inconnue" }[a.lien], a.ip || ""]);
+      if (a.services?.length) o.push(["Utilise en ce moment", a.services.join(", ")]);
+      return o;
+    }
+    if (n.service) return [["État", n.service.ok ? "en marche" : "ne répond pas"], ["Activité", connexions(n.service.connexions)], ...(n.service.port ? [["Port", String(n.service.port)]] : [])];
+    if (n.disque) return [["Lecture", octets(n.disque.lecture)], ["Écriture", octets(n.disque.ecriture)]];
+    if (n.id === "nas") return [["Débit", sens(n.nas)], ["Processeur", n.nas.cpu == null ? "–" : n.nas.cpu + " %"], ["Mémoire", n.nas.ram == null ? "–" : n.nas.ram + " %"]];
+    if (n.id === "wifi") return [["Débit de tout le Wi-Fi", sens(sommeWifi())], ["Connectés", sousTitre(n)]];
+    const i = etat.internet; return [["Internet", i.enligne ? "en ligne" : "hors ligne"], ["Débit", sens(i)], ["Temps de réponse", i.latence == null ? "–" : i.latence + " ms"]];
+  }
+  function fiche() {
+    const n = noeuds.find((x) => x.id === choisi), h = $("fiche").querySelector("h2"), d = $("fiche").querySelector("div");
+    if (n) { h.textContent = n.nom; d.replaceChildren(...lignes(n).map((l) => ligne(...l))); return; }
+    const top = etat.appareils.filter((a) => a.actif && a.down != null).sort((a, b) => b.down + b.up - a.down - a.up).slice(0, 3);
+    h.textContent = "Les plus actifs en ce moment";
+    d.replaceChildren(...(top.length ? top.map((a) => ligne(a.nom, sens(a))) : [ligne(etat.source === "livebox" ? "Mesure en cours…" : "Débits non mesurés", "")]));
+  }
+  function choisir(id) { choisi = id; repeindre(); fiche(); }
+
+  function liste() {
+    if ($("liste").hidden) return;
+    const q = $("cherche").value.trim().toLocaleLowerCase("fr"), ul = $("liste").querySelector("ul"), y = ul.scrollTop, foyer = document.activeElement?.dataset?.id;
+    ul.replaceChildren(...etat.appareils.filter((a) => (a.nom + " " + a.ip).toLocaleLowerCase("fr").includes(q)).sort((a, b) => b.actif - a.actif).map((a) => {
+      const li = document.createElement("li"), b = document.createElement("button"), s = document.createElement("small");
+      b.dataset.id = a.id; b.append(a.nom, document.createElement("br"), s); li.className = a.actif ? "" : "absent";
+      s.textContent = [a.actif ? null : "Absent", { cable: "Câble", wifi: "Wi-Fi", invite: "Invité" }[a.lien], a.ip, a.down != null ? sens(a) : null].filter(Boolean).join(" · ");
+      b.onclick = () => { if (!a.actif && !absents) basculerAbsents(); ouvrirListe(false); choisir(a.id); }; li.append(b); return li;
+    }));
+    ul.scrollTop = y; if (foyer) ul.querySelector(`[data-id="${CSS.escape(foyer)}"]`)?.focus({ preventScroll: true });
+  }
+  function ouvrirListe(o) {
+    $("liste").hidden = !o; document.body.classList.toggle("liste", o); $("b-liste").setAttribute("aria-expanded", o); $("b-liste").textContent = o ? "Fermer" : "Liste";
+    if (o && etat) liste();
+  }
+  function basculerAbsents() { absents = !absents; $("b-absents").setAttribute("aria-pressed", absents); plan = ""; if (etat) appliquer(etat); }
+
+  // ---------- arrivée des données ----------
+  function appliquer(e) {
+    etat = e;
+    const nouveau = JSON.stringify([absents, e.internet.modele, e.appareils.map((a) => [a.id, a.actif, a.lien, a.nom, a.icone]), e.nas && [e.nas.nom, e.nas.disques.map((d) => d.nom), e.nas.services.map((s) => s.nom)]]);
+    if (nouveau !== plan) {
+      plan = nouveau;
+      if (larg) { const v = new Map(liens.map((l) => [l.a.id, l.v])); construire(); for (const l of liens) l.v = v.get(l.a.id); if (ajuste) cadrer(); }
+    } else {
+      const m = new Map(e.appareils.map((a) => [a.id, a]));
+      for (const n of noeuds) {
+        if (n.appareil) n.appareil = m.get(n.id);
+        if (n.nas) n.nas = e.nas;
+        if (n.disque) n.disque = e.nas.disques.find((d) => "d:" + d.nom === n.id);
+        if (n.service) n.service = e.nas.services.find((s) => "s:" + s.nom === n.id);
+      }
+    }
+    $("titre").textContent = document.title = e.titre;
+    const nAbs = e.appareils.filter((a) => !a.actif).length; $("b-absents").textContent = `Absents (${nAbs})`; $("b-absents").hidden = !nAbs;
+    repeindre(); fiche(); liste();
+  }
+  function message(t) { $("message").hidden = !t; $("message").textContent = t || ""; }
+  function pied() {
+    const age = Date.now() / 1000 - (etat?.heure || 0), h = etat && new Date(etat.heure * 1000).toLocaleTimeString("fr-FR");
+    $("pied").textContent = !etat ? "Connexion…" : !etat.liste_ok ? "Liste des appareils indisponible" : `${etat.appareils.filter((a) => a.actif).length} appareils connectés · ${age > 15 ? "figé depuis " : "à jour à "}${h}`;
+  }
+  const tirer = enExemple ? async () => exemple() : async () => {
+    const r = await fetch("api/etat", { signal: AbortSignal.timeout(10000) });
+    if (!r.ok) throw new Error(r.status); return r.json();
+  };
+  async function releve() {
+    let suite = 2;
+    if (!document.hidden) {
+      try {
+        const e = await tirer();
+        if (e.pret) { suite = e.intervalle; appliquer(e); message(e.erreurs.join(" · ")); } else { suite = 0.5; message("Première mesure en cours…"); }
+        recu = Date.now();
+      } catch { message("Le serveur de la carte ne répond pas. Nouvel essai en cours."); }
+      pied();
+    }
+    setTimeout(releve, suite * 1000);
+  }
+
+  // ---------- gestes ----------
+  const doigts = new Map(); let bouge = 0, dernier = { t: 0, x: 0, y: 0 }, pince = 0, attente;
+  const zoom = (f, x, y) => { const s = Math.min(cam.base * 6, Math.max(cam.base * 0.7, cam.s * f)), r = s / cam.s; cam.x = x - (x - cam.x) * r; cam.y = y - (y - cam.y) * r; cam.s = s; ajuste = false; repeindre(); };
+  const ici = (e) => { const r = cv.objets.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const o = cv.objets;
+  o.addEventListener("pointerdown", (e) => { o.setPointerCapture(e.pointerId); doigts.set(e.pointerId, ici(e)); if (doigts.size === 1) bouge = 0; pince = 0; });
+  o.addEventListener("pointermove", (e) => {
+    const av = doigts.get(e.pointerId); if (!av || !etat) return;
+    const [x, y] = ici(e); doigts.set(e.pointerId, [x, y]); bouge += Math.hypot(x - av[0], y - av[1]);
+    if (doigts.size === 1) { if (bouge > 6) { cam.x += x - av[0]; cam.y += y - av[1]; ajuste = false; repeindre(); } return; }
+    const [p, q] = [...doigts.values()], d = Math.hypot(p[0] - q[0], p[1] - q[1]);
+    cam.x += (x - av[0]) / 2; cam.y += (y - av[1]) / 2; if (pince) zoom(d / pince, (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); pince = d; bouge = 99;
+  });
+  const fin = (e) => {
+    if (!doigts.delete(e.pointerId)) return; pince = 0;
+    if (e.type !== "pointerup" || bouge > 6 || doigts.size || !etat) return;
+    const [x, y] = ici(e), t = performance.now();
+    if (t - dernier.t < 320 && Math.hypot(x - dernier.x, y - dernier.y) < 30) { clearTimeout(attente); dernier.t = 0; if (cam.s > cam.base * 1.5) { cadrer(); repeindre(); } else zoom(2.2, x, y); return; }
+    dernier = { t, x, y };
+    const n = noeuds.map((n) => [Math.hypot(n.px - x, (n.py + n.haut) / 2 - y), n]).filter(([d, n]) => d < n.r).sort((a, b) => a[0] - b[0])[0];
+    clearTimeout(attente); attente = setTimeout(() => choisir(n ? n[1].id : null), 180);
+  };
+  o.addEventListener("pointerup", fin); o.addEventListener("pointercancel", fin);
+  o.addEventListener("wheel", (e) => { e.preventDefault(); if (etat) zoom(Math.exp(-e.deltaY * 0.0015), ...ici(e)); }, { passive: false });
+  o.addEventListener("keydown", (e) => {
+    if (!etat) return; const d = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] }[e.key];
+    if (d) { cam.x += d[0]; cam.y += d[1]; ajuste = false; repeindre(); } else if (e.key === "+" || e.key === "-") zoom(e.key === "+" ? 1.25 : 0.8, larg / 2, haut / 2); else return;
+    e.preventDefault();
+  });
+  addEventListener("keydown", (e) => { if (e.key === "Escape") { if (!$("liste").hidden) { ouvrirListe(false); $("b-liste").focus(); } else if (etat) choisir(null); } });
+  $("b-liste").onclick = () => ouvrirListe($("liste").hidden);
+  $("b-absents").onclick = basculerAbsents;
+  $("b-vue").onclick = () => { if (etat) { cadrer(); choisir(null); } };
+  $("cherche").oninput = () => etat && liste();
+
+  $("demo").hidden = !enExemple;
+  const oeil = new ResizeObserver(taille); oeil.observe($("scene")); taille();
+  releve(); setInterval(pied, 5000); requestAnimationFrame(boucle);
+}

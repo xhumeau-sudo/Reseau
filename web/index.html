@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1322">
+<title>Réseau en direct</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 id="titre">Réseau en direct</h1>
+  <span id="demo" hidden>Exemple, chiffres inventés</span>
+  <ul id="legende">
+    <li style="--c:#4db5ff">Descente</li><li style="--c:#ff8d4d">Montée</li><li style="--c:#ffd24d">Disques</li>
+    <li style="--c:#3ddc97">Services</li><li style="--c:#b18cff">Invités</li>
+  </ul>
+</header>
+<main id="scene">
+  <canvas id="fond"></canvas><canvas id="flux"></canvas>
+  <canvas id="objets" tabindex="0" role="img" aria-label="Carte du réseau. Le bouton Liste donne les mêmes informations en texte."></canvas>
+  <p id="message" role="status" hidden></p>
+</main>
+<nav>
+  <button id="b-liste" aria-expanded="false" aria-controls="liste">Liste</button>
+  <button id="b-absents" aria-pressed="false">Absents</button>
+  <button id="b-vue">Recentrer</button>
+</nav>
+<section id="fiche" aria-live="off"><h2></h2><div></div></section>
+<section id="liste" hidden aria-label="Tous les appareils">
+  <input id="cherche" type="search" placeholder="Chercher un appareil" aria-label="Chercher un appareil">
+  <ul></ul>
+</section>
+<footer id="pied">Pince ou double appui pour zoomer</footer>
+<script src="icones.js"></script>
+<script src="exemple.js"></script>
+<script src="carte.js"></script>
+</body>
+</html>
