@@ -436,7 +436,8 @@
   function poserFiche(p) {
     const s = $("detail").style; fichePosee = p; $("detail").classList.toggle("posee", !!p);
     if (!p) { s.left = s.right = s.top = s.bottom = ""; return; }
-    const r = $("detail").getBoundingClientRect(), x = Math.max(0, Math.min(innerWidth - r.width, p[0])), y = Math.max(0, Math.min(innerHeight - 56, p[1]));
+    const r = $("detail").getBoundingClientRect(), x = Math.max(0, Math.min(innerWidth - r.width, p[0])), tel = matchMedia("(max-width: 599px), (max-height: 499px)").matches;
+    const y = Math.max(0, Math.min(innerHeight - (tel ? 56 : r.height), p[1]));      // sur un ordinateur, la fiche reste entière à l'écran
     fichePosee = [x, y]; s.left = x + "px"; s.top = y + "px"; s.right = s.bottom = "auto"; s.setProperty("--haut", y + "px");
   }
   {
