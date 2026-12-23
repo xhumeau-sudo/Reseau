@@ -22,7 +22,7 @@
 
   // ---------- état ----------
   let attente = 0, etat = null, noeuds = [], liens = [], sol = null, choisi = null, filtre = "tout", plan = "", grande = false;
-  let atelier = false, prise = null;                                 // mode « Déplacer » ; élément tenu
+  let prise = null;                                                  // élément tenu
   let larg = 0, haut = 0, dpr = 1, ky = 0.57, cam = { s: 20, x: 0, y: 0 }, ajuste = true;
   const cv = { fond: $("fond"), flux: $("flux"), objets: $("objets"), repere: $("repere") };
   const cx = Object.fromEntries(Object.entries(cv).map(([k, c]) => [k, c.getContext("2d")]));
@@ -46,7 +46,7 @@
 
   function construire(entier) {
     const v = new Map(liens.map((l) => [l.a.id, l.v]));              // les points en route continuent
-    if (atelier || (!ajuste && !entier && noeuds.length)) poserTout(); else dimensionner();      // vue réglée à la main : l'échelle ne change pas
+    if (!ajuste && !entier && noeuds.length) poserTout(); else dimensionner();      // vue réglée à la main : l'échelle ne change pas
     for (const l of liens) l.v = v.get(l.a.id);
   }
   function dimensionner() {
@@ -121,7 +121,7 @@
     // Un appareil seul derrière un autre (les volets derrière leur passerelle) garde son vrai parent
     for (const l of liens) if (l.a.appareil && faits.has(l.a.appareil.parent) && l.de.id !== l.a.appareil.parent && l.a.appareil.parent !== "livebox") l.de = faits.get(l.a.appareil.parent);
     disposer(); filtrer();
-    const xs = noeuds.map((n) => n.x), ys = noeuds.map((n) => n.y), m = 1.5 + (atelier ? 2 * PAS : 0);
+    const xs = noeuds.map((n) => n.x), ys = noeuds.map((n) => n.y), m = 1.5;
     sol = [Math.min(...xs) - m, Math.min(...ys) - m, Math.max(...xs) + m, Math.max(...ys) + m];
     noeuds.sort((a, b) => a.x + a.y - b.x - b.y);
   }
@@ -163,7 +163,7 @@
   function etendue() {
     if (prise) return prise.etendue;                                  // la carte ne bouge pas toute seule sous le doigt
     const a = noeuds.map((n) => n.x - n.y), b = noeuds.map((n) => (n.x + n.y) * ky);
-    const m = atelier ? 3 * PAS : 0; return [Math.min(...a) - 1.6 - m, Math.min(...b) - 1.3 - m * ky, Math.max(...a) + 1.6 + m, Math.max(...b) + 1.5 + m * ky];
+    return [Math.min(...a) - 1.6, Math.min(...b) - 1.3, Math.max(...a) + 1.6, Math.max(...b) + 1.5];
   }
   const echelle = () => { const [a0, b0, a1, b1] = etendue(); return Math.min(larg / (a1 - a0), (haut - MARGE) / (b1 - b0), 46); };      // tout voir
   function cadrer() {
@@ -517,7 +517,7 @@
 
   // ---------- appareil jamais vu ----------
   function alerte() {
-    const l = etat.appareils.filter((a) => estNeuf(a.id)), a = l[0]; $("alerte").hidden = !a || !$("detail").hidden || atelier; if (!a) return;
+    const l = etat.appareils.filter((a) => estNeuf(a.id)), a = l[0]; $("alerte").hidden = !a || !$("detail").hidden; if (!a) return;
     $("alerte").querySelector("p").textContent = `Appareil jamais vu : ${a.nom}` + (l.length > 1 ? ` (et ${l.length - 1} autre${l.length > 2 ? "s" : ""})` : "");
     $("alerte").dataset.id = a.id;
   }
@@ -563,14 +563,8 @@
   }
 
   // ---------- déplacer les éléments ; les places sont gardées par le serveur, en cases, les mêmes sur tous les écrans ----------
-  function modeDeplacer(oui) {
-    if (oui && !etat) return;
-    if (oui) choisir(null);
-    atelier = oui; prise = null; $("aide").hidden = !oui; $("b-fini").hidden = !oui; for (const b of ["b-liste", "b-filtre", "b-deplacer", "b-vue"]) $(b).hidden = oui;
-    aRanger(); construire(true); if (grande) borner(); else cadrer(); alerte(); repeindre();
-  }
   let sur = 0;
-  function aRanger() { clearTimeout(sur); sur = 0; $("b-ranger").textContent = "Tout ranger"; $("b-ranger").hidden = !atelier || !Object.keys(etat.places || {}).length; }
+  function aRanger() { clearTimeout(sur); sur = 0; $("b-ranger").textContent = "Tout ranger"; $("b-ranger").hidden = !Object.keys(etat.places || {}).length; }
   // Élément sous le doigt : sa position suit, ses liens aussi
   const auSol = (X, Y) => { const u = (X - cam.x) / cam.s, v = (Y - cam.y) / (ky * cam.s); return [(u + v) / 2, (v - u) / 2]; };
   function saisir(n, X, Y) { const [x, y] = auSol(X, Y); prise = { n, etendue: etendue(), dx: n.x - x, dy: n.y - y, d: [n.x, n.y], ecran: [X, Y], case: [n.cx, n.cy], bouge: false }; repeindre(); }
@@ -582,7 +576,7 @@
   }
   function lacher(garder) {
     if (!prise) return;
-    const { n, d, bouge, case: c } = prise; prise = null; if (bouge) { ajuste = false; $("aide").hidden = true; }
+    const { n, d, bouge, case: c } = prise; prise = null; if (bouge) ajuste = false;
     if (garder && bouge && (c[0] !== n.cx || c[1] !== n.cy)) { (etat.places ||= {})[n.id] = c; enregistrer("place", b64(n.id), ...c); } else [n.x, n.y] = d;
     construire(); if (!grande) cam.base = echelle(); aRanger(); repeindre();
   }
@@ -595,8 +589,6 @@
     });
   }
   $("b-filtre").onchange = () => filtrerPar($("b-filtre").value);
-  $("b-deplacer").onclick = () => modeDeplacer(true);
-  $("b-fini").onclick = () => modeDeplacer(false);
   $("b-ranger").onclick = () => {
     if (!sur) { $("b-ranger").textContent = "Tout remettre ? Oui"; sur = setTimeout(aRanger, 5000); return; }      // un deuxième toucher confirme
     for (const k in etat.places) delete etat.places[k]; enregistrer("ranger"); aRanger(); construire(); if (grande) borner(); else cadrer(); repeindre();
@@ -604,8 +596,8 @@
 
   // ---------- arrivée des données ----------
   function appliquer(e) {
-    etat = e;
-    const nouveau = JSON.stringify([filtre, atelier, e.places, e.internet.modele, e.appareils.map((a) => [a.id, a.actif, a.lien, a.nom, a.icone, a.parent, a.suppose]), e.nas && [e.nas.nom, e.nas.parent, e.nas.disques.map((d) => d.id), e.nas.services.map((s) => s.nom)]]);
+    etat = e; if (!sur) aRanger();
+    const nouveau = JSON.stringify([filtre, e.places, e.internet.modele, e.appareils.map((a) => [a.id, a.actif, a.lien, a.nom, a.icone, a.parent, a.suppose]), e.nas && [e.nas.nom, e.nas.parent, e.nas.disques.map((d) => d.id), e.nas.services.map((s) => s.nom)]]);
     if (nouveau !== plan) {
       plan = nouveau;
       if (larg) { construire(); if (ajuste) cadrer(); else borner(); }
@@ -688,8 +680,8 @@
   }
   const o = cv.objets;
   o.addEventListener("pointerdown", (e) => { o.setPointerCapture(e.pointerId); doigts.set(e.pointerId, ici(e)); if (doigts.size === 1) { bouge = 0; vitesse = trajet = null; elan = []; const p = ici(e), n = sous(...p); clearTimeout(appui);
-      // À la souris, un élément se glisse directement ; au doigt, il faut rester appuyé dessus (ou « Déplacer »), sinon la carte défile
-      if (n && (atelier || e.pointerType === "mouse" && !e.button)) saisir(n, ...p);
+      // À la souris, un élément se glisse directement ; au doigt, il faut rester appuyé dessus, sinon la carte défile
+      if (n && e.pointerType === "mouse" && !e.button) saisir(n, ...p);
       else if (n && e.pointerType !== "mouse") appui = setTimeout(() => { if (doigts.size === 1 && bouge < 8 && noeuds.includes(n)) { saisir(n, ...p); prise.appui = true; navigator.vibrate?.(15); } }, 450);
     } else { clearTimeout(appui); lacher(false); } pince = 0; });
   o.addEventListener("contextmenu", (e) => { if (doigts.size || prise) e.preventDefault(); });
@@ -705,14 +697,13 @@
   const fin = (e) => {
     if (!doigts.delete(e.pointerId)) return; pince = 0; clearTimeout(appui);
     const n = etat && sous(...ici(e));      // avant de lâcher : la carte se reconstruit, les éléments n'ont plus de place à l'écran jusqu'au prochain dessin
-    if (prise) { const clic = !prise.bouge && !prise.appui && !atelier; lacher(e.type === "pointerup"); if (!clic) return; }
+    if (prise) { const clic = !prise.bouge && !prise.appui; lacher(e.type === "pointerup"); if (!clic) return; }
     const p = elan.find((q) => e.timeStamp - q[0] < 90), q = elan.at(-1);
     if (e.type === "pointerup" && !doigts.size && p && q[0] - p[0] > 15 && !calme.matches) vitesse = { x: ((q[1] - p[1]) / (q[0] - p[0])) * 1000, y: ((q[2] - p[2]) / (q[0] - p[0])) * 1000 };
     if (e.type !== "pointerup" || bouge > 6 || doigts.size || !etat) return;
     const [x, y] = ici(e), t = performance.now();
     if (t - dernier.t < 320 && Math.hypot(x - dernier.x, y - dernier.y) < 30) { clearTimeout(attente); dernier.t = 0; zoom(cam.s > (grande ? LISIBLE : cam.base) * 1.4 ? (grande ? LISIBLE : cam.base) / cam.s : grande && cam.s < LISIBLE * 0.9 ? LISIBLE / cam.s : 1.8, x, y); return; }
     dernier = { t, x, y };
-    if (atelier) return;
     clearTimeout(attente); attente = setTimeout(() => choisir(n ? n.id : null), 180);
   };
   o.addEventListener("pointerup", fin); o.addEventListener("pointercancel", fin);
@@ -728,7 +719,7 @@
   };
   cv.repere.addEventListener("pointerdown", (e) => { cv.repere.setPointerCapture(e.pointerId); viser(e); });
   cv.repere.addEventListener("pointermove", (e) => { if (cv.repere.hasPointerCapture(e.pointerId)) viser(e); });
-  addEventListener("keydown", (e) => { if (e.key === "Escape") { if (atelier) modeDeplacer(false); else if (!$("liste").hidden) { ouvrirListe(false); $("b-liste").focus(); } else if (etat) choisir(null); } });
+  addEventListener("keydown", (e) => { if (e.key === "Escape") { if (!$("liste").hidden) { ouvrirListe(false); $("b-liste").focus(); } else if (etat) choisir(null); } });
   $("b-liste").onclick = () => ouvrirListe($("liste").hidden);
   $("b-fermer").onclick = () => choisir(null);
   $("b-vue").onclick = () => { if (etat) { construire(true); cadrer(); choisir(null); } };

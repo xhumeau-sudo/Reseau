@@ -23,8 +23,6 @@ button { min-height: 44px; padding: 0 16px; border: 1px solid var(--bord); borde
 button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #4db5ff; outline-offset: 2px; }
 #b-filtre { min-height: 44px; padding: 0 10px; border: 1px solid var(--bord); border-radius: 12px; background: var(--carte); color: inherit; font: inherit; cursor: pointer; }
 #b-filtre.actif { border-color: #12a5c5; background: #1e4557; } #b-filtre option { background: #252d3c; }
-#b-fini { margin-left: auto; border-color: #12a5c5; background: #1e4557; }
-#aide { position: absolute; top: 8px; left: 50%; translate: -50% 0; width: max-content; max-width: calc(100% - 24px); margin: 0; padding: 8px 14px; border: 1px solid #12a5c5; border-radius: 12px; background: #17313ff2; font-size: 14px; pointer-events: none; }
 button[aria-pressed=true], button[aria-expanded=true] { border-color: #12a5c5; background: #1e4557; }
 #b-vue { margin-left: auto; }
 section { margin: 4px 16px 0; padding: 10px 14px; border: 1px solid var(--bord); border-radius: 16px; background: var(--carte); }
