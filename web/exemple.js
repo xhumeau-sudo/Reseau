@@ -20,7 +20,8 @@ const exemple = (() => {
     const t = Date.now() / 1000;
     const appareils = LISTE.map(([nom, icone, lien, parent, d, u, actif = true], i) => ({ id: nom, nom, icone, lien, parent, actif, bande: lien === "wifi" ? "5 GHz" : "",
       suppose: nom === "Switch" || parent === "Switch", deduit: nom === "Switch", ip: "192.0.2." + (20 + i), vu: "", infos: [], releve_lent: parent === "Répéteur étage",
-      allume: icone === "ampoule" ? nom === "Lampe table" : null, valeur: icone === "compteur" ? Math.round(va("va", 600)) + " VA" : icone === "prise" ? "43 W" : "", down: actif ? va(nom + "d", d) : null, up: actif ? va(nom + "u", u) : null, mesure: t }));
+      allume: icone === "ampoule" ? nom === "Lampe table" : icone === "prise" ? true : null, genre: icone === "ampoule" ? "lampe" : icone,
+      commandes: icone === "ampoule" || icone === "prise" ? ["allumer", "couper"] : icone === "aspirateur" ? ["demarrer", "base"] : [], valeur: icone === "compteur" ? Math.round(va("va", 600)) + " VA" : icone === "prise" ? "43 W" : "", down: actif ? va(nom + "d", d) : null, up: actif ? va(nom + "u", u) : null, mesure: t }));
     appareils.push({ id: "volets", nom: "4 volets", icone: "volet", lien: "radio", parent: "Boîtier volets", actif: true, suppose: false, deduit: true, ip: "", vu: "", bande: "",
       infos: [["Salon", "ouvert"], ["Cuisine", "ouvert à 40 %"], ["Chambre 1", "fermé"], ["Chambre 2", "fermé"]], valeur: "", down: null, up: null, mesure: null });
     const somme = (k, f) => appareils.filter(f).reduce((s, a) => s + (a[k] || 0), 0), wifi = (a) => a.lien !== "cable" && a.parent === B, seul = (a) => !a.deduit && a.icone !== "repeteur";

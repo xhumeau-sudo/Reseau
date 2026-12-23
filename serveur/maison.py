@@ -6,11 +6,13 @@ La page ne reçoit ni adresse MAC ni code d'accès. Débits rendus en octets par
 import datetime as dt
 import hashlib
 import json
+import logging
 import re
 import unicodedata
 import urllib.error
 import urllib.request
 
+log = logging.getLogger("reseau")
 FORMAT = 1
 ICONES = {"lampe": "ampoule", "decodeur_tv": "decodeur", "tv": "tele", "routeur": "livebox", "passerelle": "maison",
           "ordinateur": "ordinateur", "inconnu": "appareil"}
@@ -62,6 +64,40 @@ def lire(adresse: str, code: str) -> dict:
     if carte.get("format") != FORMAT:
         raise ErreurMaison(f"allinone a changé de format ({carte.get('format')}) : serveur/maison.py est à adapter")
     return carte
+
+
+# ---------- commandes ----------
+# allinone décide de ce qui est permis et le revérifie ; la carte refuse en plus, d'elle-même, ce qui couperait le réseau
+COMMANDES = ("allumer", "couper", "demarrer", "base", "redemarrer")
+INTOUCHABLES = {"routeur", "switch", "repeteur", "nas", "passerelle"}
+CONTENEURS_INTOUCHABLES = re.compile(r"domotique|allinone|homeadmin|reseau|tailscale", re.I)
+
+
+def _permises(x: dict, genre: str) -> list[str]:
+    nom = str(x.get("nom") or "")
+    if genre == "conteneur":
+        interdit, connues = CONTENEURS_INTOUCHABLES.search(nom), ("redemarrer",)
+    else:
+        interdit, connues = x.get("type") in INTOUCHABLES or x.get("equipement_reseau") or re.search(r"box\b", nom, re.I), COMMANDES[:4]
+    annoncees = x.get("commandes")
+    return [c for c in connues if c in annoncees] if isinstance(annoncees, list) and not interdit else []
+
+
+def commander(adresse: str, code: str, cible: dict, commande: str, demande: str) -> None:
+    """Une commande, envoyée une seule fois. Lève ErreurMaison avec la raison si elle n'est pas faite."""
+    corps = json.dumps({"id": cible["id"], "genre": cible["genre"], "commande": commande, "demande": demande}).encode()
+    req = urllib.request.Request(adresse.rstrip("/") + "/api/network/map/commande", corps, method="POST",
+                                 headers={"Authorization": f"Bearer {code}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=8) as r:
+            if json.loads(r.read()).get("ok") is not True:
+                raise ErreurMaison("All-in-One n'a pas confirmé la commande")
+    except urllib.error.HTTPError as exc:
+        raise ErreurMaison({401: "All-in-One refuse le code de la carte", 403: "All-in-One interdit cette commande", 404: "All-in-One ne connaît pas cet élément",
+                            429: "trop de commandes, attends une minute", 502: "l'appareil ne répond pas"}.get(exc.code, f"erreur {exc.code} d'All-in-One")) from None
+    except (OSError, ValueError, AttributeError) as exc:
+        log.warning("Commande sans réponse : %s", type(exc).__name__)
+        raise ErreurMaison("pas de réponse d'All-in-One, regarde si c'est fait avant de recommencer") from None
 
 
 # ---------- traduction ----------
@@ -151,7 +187,7 @@ def _stables(c: dict) -> dict:
     def neuf(i):
         return nouveaux.get(i, i)
     return {**c, "nas": {**c["nas"], "id": neuf(c["nas"]["id"])},
-            "appareils": [{**a, "id": neuf(a["id"]), "parent": neuf(a["parent"]) if a.get("parent") else a.get("parent")} for a in c["appareils"]]}
+            "appareils": [{**a, "id": neuf(a["id"]), "id_source": a["id"], "parent": neuf(a["parent"]) if a.get("parent") else a.get("parent")} for a in c["appareils"]]}
 
 
 def _valeur(a: dict) -> str:
@@ -178,7 +214,7 @@ def _appareil(a: dict, noms: dict, ports: dict, vitesses: dict) -> dict:
             "bande": {"wifi_2_4": "2,4 GHz", "wifi_5": "5 GHz", "wifi_6": "6 GHz"}.get(a["lien"].get("type"), ""),
             "actif": bool(_v(a.get("connecte"))), "vu": a.get("derniere_connexion") or "",
             "parent": identifiant(a["parent"]) if a.get("parent") else "livebox", "suppose": a.get("parent_statut") != "confirme",
-            "deduit": suppose, "infos": _infos(a, vitesses), "valeur": _valeur(a), "allume": _v(a["mesures"].get("allumee")), "capacite": _capacite(a, vitesses), "releve_lent": a["debit"].get("source") == "releves_livebox",
+            "deduit": suppose, "infos": _infos(a, vitesses), "valeur": _valeur(a), "allume": _v(a["mesures"].get("allumee")), "commandes": _permises(a, "appareil"), "capacite": _capacite(a, vitesses), "releve_lent": a["debit"].get("source") == "releves_livebox",
             **(ports.get(a["lien"].get("port"), _debit({})) if suppose else _debit(a["debit"])),
             "masquer": bool(perso.get("masquer"))}
 
@@ -222,6 +258,8 @@ def _installes(n: dict) -> list[dict]:
         if chef is None:
             chef = {"nom": re.sub(r"[-_]+", " ", nom)[:60].capitalize(), "port": None, "ok": marche, "conteneurs": []}
             out.append(chef)
+        if _permises(c, "conteneur"):
+            chef.setdefault("commandes", []).append({"id": "c:" + nom, "nom": nom, "commandes": _permises(c, "conteneur")})
         chef["conteneurs"].append([nom, "état inconnu" if marche is None else "en marche" if marche else "arrêté"])
         chefs.setdefault(nom, chef)
     return out[:len(n["services"])] + sorted(out[len(n["services"]):], key=lambda s: s["nom"])
@@ -288,10 +326,13 @@ def traduire(c: dict, reglages) -> dict:
         mesures[nas["histoire"]] = _mesure(_cartes(c["nas"]), True, c["nas"]["id"].startswith("mac:"))
     if not all(sources[n]["a_jour"] for n in RELEVES if n in sources):       # réponse incomplète : pas de passage dans l'historique
         mesures = {}
+    cibles = {identifiant(a["id"]): {"id": a["id_source"], "genre": "appareil", "commandes": p} for a in bruts if (p := _permises(a, "appareil"))}
+    cibles.update({"c:" + x["nom"]: {"id": x["nom"], "genre": "conteneur", "commandes": p} for x in c["nas"].get("conteneurs") or []
+                   if (p := _permises(x, "conteneur"))})
     return {"pret": True, "titre": reglages.titre, "intervalle": reglages.intervalle, "heure": _ts(c["genere_a"]),
             "debits_a": _ts((sources.get("compteurs") or {}).get("derniere")),
             "erreurs": [f"Pas de mesure récente : {s['quoi']}" for n, s in sources.items() if n in ESSENTIELLES and not s["a_jour"]],
             "internet": {"enligne": _v(net["connecte"]), "latence": _v(net["ping_ms"]), "modele": c["livebox"].get("modele") or "Livebox",
                          "marche_s": _v(c["livebox"].get("en_marche_depuis_s")), "lien": _v(net.get("type_lien")) or "", **_debit(net)},
-            "wifi": _somme(wifis), "mesures": mesures,
+            "wifi": _somme(wifis), "mesures": mesures, "cibles": cibles,
             "nas": nas, "appareils": sorted((a for a in appareils if not a.pop("masquer")), key=lambda a: (a["nom"].casefold(), a["id"]))}

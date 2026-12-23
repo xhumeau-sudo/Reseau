@@ -48,6 +48,15 @@ Le filtre montre tout, les absents aussi, le Wi-Fi, le câble ou le NAS, sans ri
 Un lien va du gris au turquoise selon son débit. Il devient rouge à 80 % de ce qu'il peut porter, seulement quand allinone donne
 cette limite : aujourd'hui, les prises de la box.
 
+## Commandes
+
+La carte ne commande rien elle-même : elle montre un bouton pour chaque commande qu'allinone annonce (`commandes` dans
+`/api/network/map`) et la lui envoie (`POST /api/network/map/commande`). Rien d'annoncé : aucun bouton.
+
+- Chaque commande se confirme. La confirmation sert une fois et expire après 30 secondes ; allinone revérifie tout.
+- La carte refuse d'elle-même la box, les switchs, les répéteurs, le NAS, les passerelles, une prise dont le nom parle d'une box,
+  et les conteneurs d'allinone, HomeAdmin, Tailscale et de la carte.
+
 ## Historique
 
 Toutes les 5 minutes, la carte note ce qui a circulé et qui est là (`serveur/histoire.py`, un petit fichier SQLite dans le

@@ -11,7 +11,7 @@ log = logging.getLogger("reseau")
 class Releve:
     def __init__(self, reglages, lire=maison.lire, horloge=time.monotonic, histoire=None):
         self.r, self._lire, self._horloge = reglages, lire, horloge
-        self._verrou, self.histoire, self._mesures = threading.Lock(), histoire, {}
+        self._verrou, self.histoire, self._mesures, self._cibles = threading.Lock(), histoire, {}, {}
         self._etat, self._le = None, float("-inf")
 
     def etat(self) -> dict:
@@ -27,17 +27,32 @@ class Releve:
         with self._verrou:
             return self._mesures
 
+    def permise(self, ident: str, commande: str) -> dict | None:
+        """L'élément visé, si allinone annonce en ce moment cette commande pour lui."""
+        self.etat()
+        with self._verrou:
+            cible = self._cibles.get(ident)
+        return cible if cible and commande in cible["commandes"] else None
+
+    def commander(self, ident: str, commande: str, demande: str) -> None:
+        cible = self.permise(ident, commande)
+        if not cible:
+            raise maison.ErreurMaison("cette commande n'est pas permise")
+        maison.commander(self.r.maison_url, self.r.code_carte, cible, commande, demande)
+        with self._verrou:
+            self._le = float("-inf")
+
     def _relire(self) -> dict:
         try:
             etat = maison.traduire(self._lire(self.r.maison_url, self.r.code_carte), self.r)
-            self._mesures = etat.pop("mesures")
+            self._mesures, self._cibles = etat.pop("mesures"), etat.pop("cibles")
             return etat
         except maison.ErreurMaison as exc:
             erreur = str(exc)
         except (KeyError, TypeError, AttributeError, ValueError) as exc:
             log.exception("Réponse d'allinone inattendue")
             erreur = f"réponse d'allinone inattendue ({type(exc).__name__})"
-        self._mesures = {}
+        self._mesures, self._cibles = {}, {}
         if self._etat and self._etat["pret"]:             # la carte garde le dernier état, avec son heure
             return {**self._etat, "erreurs": [erreur]}
         return {"pret": False, "titre": self.r.titre, "erreurs": [erreur]}

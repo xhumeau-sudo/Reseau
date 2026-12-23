@@ -37,6 +37,8 @@ h2 { margin: 0 0 4px; font-size: 14px; font-weight: 600; color: var(--doux); }
 #detail .defile { overflow-y: auto; overscroll-behavior: contain; }
 #detail .l { padding: 3px 0; } #detail .l span:first-child { white-space: normal; }
 #b-fermer { position: absolute; top: 4px; right: 6px; width: 48px; min-height: 48px; padding: 0; border: 0; background: none; font-size: 18px; }
+#d-commandes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; } #d-commandes:empty { display: none; } #d-commandes p { flex-basis: 100%; margin: 0; }
+#d-commandes .oui { border-color: #ff8d4d; background: #4a2b1c; font-weight: 600; }
 #b-connu { width: 100%; margin-bottom: 8px; }
 h3 { margin: 12px 0 2px; padding-top: 10px; border-top: 1px solid var(--bord); font-size: 14px; font-weight: 600; color: var(--doux); }
 .courbe svg { display: block; width: 100%; touch-action: pan-y; }

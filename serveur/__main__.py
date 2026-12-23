@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from .histoire import Histoire, suivre
+from .maison import ErreurMaison
 from .reglages import Reglages
 from .releve import Releve
 
@@ -20,6 +21,7 @@ PORTAIL_MIN = 24         # longueur minimale de CARTE_CODE, que le portail (Home
 SESSION, DEFI = 1800, 120   # secondes : le code reste valable 30 minutes après sa saisie, partout ; durée de vie d'un défi
 WEB = Path(__file__).resolve().parent.parent / "web"
 ENTREE = (WEB / "entree.html").read_text(encoding="utf-8")
+CONFIRMER = 30         # secondes pour confirmer une commande ; une confirmation ne sert qu'une fois
 COOKIE = "carte_acces"
 # Rien de la maison dedans : l'écran de saisie et l'icône de l'écran d'accueil en ont besoin avant le code
 PUBLICS = {"/manifest.webmanifest", "/icone-192.png", "/icone-512.png"}
@@ -37,7 +39,8 @@ def fabrique(releve, code: str, portail: str = ""):
     def egal(a: str, b: str) -> bool:
         return not ferme and hmac.compare_digest(a.encode("utf-8", "replace"), b.encode())
 
-    defis, acces = {}, {}                   # valeur aléatoire -> heure limite
+    defis, acces, confirmations = {}, {}, {}      # valeur aléatoire -> heure limite
+    a_faire = {}                            # confirmation -> (élément, commande)
     faux, verrou = {}, threading.Lock()     # adresse -> {code faux (empreinte): heure}
 
     def donner(ou: dict, duree: int) -> str:
@@ -119,6 +122,29 @@ def fabrique(releve, code: str, portail: str = ""):
                     return self._json(releve.etat())
                 if histoire and quoi == "historique" and len(args) == 1:
                     return self._json(histoire.details(_texte(args[0])))
+                if quoi in ("preparer", "agir") and not ecrire:
+                    return self._envoie(403, "Demande refusée.", "text/plain")
+                if quoi == "preparer" and len(args) == 2:
+                    ident = _texte(args[0])
+                    if not releve.permise(ident, args[1]):
+                        return self._json({"ok": False, "erreur": "cette commande n'est pas permise"})
+                    c = donner(confirmations, CONFIRMER)
+                    with verrou:
+                        for vieille in [k for k in a_faire if k not in confirmations]:
+                            del a_faire[vieille]
+                        a_faire[c] = (ident, args[1])
+                    return self._json({"ok": True, "confirmation": c})
+                if quoi == "agir" and len(args) == 1:
+                    with verrou:
+                        bon, quoi_faire = confirmations.pop(args[0], 0) >= time.monotonic(), a_faire.pop(args[0], None)
+                    if not (bon and quoi_faire):
+                        return self._json({"ok": False, "erreur": "confirmation trop tardive, recommence"})
+                    try:
+                        releve.commander(*quoi_faire, args[0])
+                    except ErreurMaison as exc:
+                        return self._json({"ok": False, "erreur": str(exc)})
+                    logging.info("Commande faite : %s", quoi_faire[1])
+                    return self._json({"ok": True})
                 choix = histoire and {("place", 3): lambda i, x, y: histoire.placer(_texte(i), int(x), int(y)), ("ranger", 0): histoire.ranger,
                                       ("connu", 1): lambda i: histoire.reconnaitre(_texte(i))}.get((quoi, len(args)))
                 if choix and not ecrire:

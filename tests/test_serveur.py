@@ -1,3 +1,4 @@
+import base64
 import datetime as dt
 import hmac
 import http.client
@@ -12,7 +13,7 @@ from unittest.mock import patch
 from urllib.parse import quote, urlencode
 
 from serveur import histoire, maison
-from serveur.__main__ import ESSAIS, PAUSE, SESSION, fabrique
+from serveur.__main__ import CONFIRMER, ESSAIS, PAUSE, SESSION, fabrique
 from serveur.histoire import Histoire
 from serveur.reglages import Reglages
 from serveur.releve import Releve
@@ -155,6 +156,28 @@ class InstallesTest(unittest.TestCase):
         self.assertIn(["Conteneurs", "4 en marche sur 6"], e["nas"]["infos"])
 
 
+class CommandesTest(unittest.TestCase):
+    TOUT = ["allumer", "couper", "demarrer", "base", "redemarrer", "exploser"]
+
+    def test_la_carte_refuse_ce_qui_couperait_le_reseau(self):
+        """Même si allinone l'annonçait par erreur."""
+        c = carte()
+        for a in c["appareils"]:
+            a["commandes"] = self.TOUT
+        c["appareils"].append(appareil("mac:02:00:00:00:00:77", nom="Prise box salon", type="prise", commandes=self.TOUT))
+        c["nas"]["conteneurs"] = [{"nom": n, "en_marche": m(True), "commandes": self.TOUT} for n in ("radarr", "domotique", "homeadmin", "reseau", "jellyfin-tailscale")]
+        e = maison.traduire(c, reglages())
+        a = {x["nom"]: x.get("commandes", []) for x in e["appareils"]}
+        self.assertEqual(a["Prise"], ["allumer", "couper", "demarrer", "base"])
+        self.assertEqual([a[n] for n in ("Rep", "Switch", "Boîtier", "Prise box salon")], [[]] * 4)
+        self.assertEqual([k for k in e["cibles"] if k.startswith("c:")], ["c:radarr"])
+        self.assertEqual(e["cibles"]["c:radarr"], {"id": "radarr", "genre": "conteneur", "commandes": ["redemarrer"]})
+        self.assertNotIn(maison.identifiant(c["nas"]["id"]), e["cibles"])
+
+    def test_rien_d_annonce_rien_de_permis(self):
+        self.assertEqual(maison.traduire(carte(), reglages())["cibles"], {})
+
+
 class HistoireTest(unittest.TestCase):
     def setUp(self):
         d = TemporaryDirectory()
@@ -277,6 +300,17 @@ class FausseMaison(BaseHTTPRequestHandler):
             code, corps = 401, {}
         b = json.dumps(corps).encode()
         self.send_response(code)
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    recues, statut = [], 200
+
+    def do_POST(self):
+        recu = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        type(self).recues.append((self.path, self.headers["Authorization"], recu))
+        b = json.dumps({"ok": self.statut == 200}).encode()
+        self.send_response(self.statut)
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)
@@ -504,6 +538,40 @@ class AccesTest(unittest.TestCase):
             self.assertEqual(h.places, {})
             self.assertEqual(json.loads(self.demande(f"{url}/api/historique/{b64}", **cookie)[1])["points"], [])
             h.bd.close()
+
+    def test_commande_confirmee_une_seule_fois(self):
+        url, p = self.ouvrir(self.ACCES), {"Authorization": f"Bearer {CODE}"}
+        c = carte()
+        c["appareils"][3]["commandes"] = ["couper"]                          # la prise
+        FausseMaison.reponse, FausseMaison.recues, FausseMaison.statut = (200, c), [], 200
+        self.addCleanup(setattr, FausseMaison, "statut", 200)
+        jeton = json.loads(self.demande(self.preuve(url, self.ACCES), **p)[1])["jeton"]
+
+        def dire(*chemin, **entetes):
+            statut, corps, _ = self.demande(f"{url}/api/" + "/".join(chemin), **(entetes or p))
+            return json.loads(corps) if statut == 200 else statut
+        etat = dire("etat", jeton)
+        self.assertNotIn("cibles", etat)
+        prise = base64.urlsafe_b64encode(next(a["id"] for a in etat["appareils"] if a["nom"] == "Prise").encode()).decode().rstrip("=")
+        self.assertEqual(dire("preparer", "faux", prise, "couper"), 403)
+        self.assertFalse(dire("preparer", jeton, prise, "allumer")["ok"])     # pas annoncée
+        self.assertFalse(dire("agir", jeton, "inventee")["ok"])
+        self.assertEqual(FausseMaison.recues, [])                            # préparer ne fait rien
+        conf = dire("preparer", jeton, prise, "couper")["confirmation"]
+        self.assertEqual(dire("agir", jeton, conf), {"ok": True})
+        self.assertFalse(dire("agir", jeton, conf)["ok"])
+        self.assertEqual(FausseMaison.recues, [("/api/network/map/commande", f"Bearer {CODE}",
+                                               {"id": "mac:02:00:00:00:00:03", "genre": "appareil", "commande": "couper", "demande": conf})])
+        tard = dire("preparer", jeton, prise, "couper")["confirmation"]
+        with patch("serveur.__main__.time.monotonic", return_value=time.monotonic() + CONFIRMER + 1):
+            self.assertIn("tardive", dire("agir", jeton, tard)["erreur"])
+        for statut, mot in ((403, "interdit"), (502, "ne répond pas"), (500, "500")):
+            FausseMaison.statut = statut
+            self.assertIn(mot, dire("agir", jeton, dire("preparer", jeton, prise, "couper")["confirmation"])["erreur"])
+        # En direct, une demande venue d'un autre site n'a pas l'en-tête de la carte
+        cookie = self.saisir(url, self.ACCES)[2]["Set-Cookie"].split(";")[0]
+        self.assertEqual(dire("preparer", prise, "couper", Cookie=cookie), 403)
+        self.assertTrue(dire("preparer", prise, "couper", Cookie=cookie, X_Carte="1")["ok"])
 
     def test_portail_trop_de_codes_faux(self):
         url, p = self.ouvrir(self.ACCES), {"Authorization": f"Bearer {CODE}"}

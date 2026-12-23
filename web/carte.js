@@ -418,7 +418,7 @@
     if (n) {
       const col = teinte(n); $("detail").style.borderColor = n.appareil && !n.appareil.actif ? "#8594ad" : col === "#f1f6ff" ? n.couleur : [col].flat()[0];
       $("d-nom").textContent = n.nom; $("d-lignes").replaceChildren(...lignes(n).map((l) => ligne(...l)));
-      $("b-connu").hidden = !estNeuf(n.id); histoire(n);
+      $("b-connu").hidden = !estNeuf(n.id); commandes(n); histoire(n);
     }
     const parents = new Set(etat.appareils.map((a) => a.parent));      // un répéteur répéterait le débit des siens
     const top = etat.appareils.filter((a) => a.actif && !a.deduit && !parents.has(a.id) && a.down != null).sort((a, b) => b.down + b.up - a.down - a.up).slice(0, 3);
@@ -474,6 +474,39 @@
       de.append(s, ...h.jours.map((j) => ligne(`${date(j[0])}, ${mot.toLowerCase()} ${duree(j[3])}`, ecrire(total([j]))))); o.push(de);
     }
     return h.points.length ? [titre, courbe(h, debit, mot), ...o] : [titre, "Il se remplit : premiers chiffres dans dix minutes."];
+  }
+
+  // ---------- commandes : seulement celles qu'All-in-One annonce, et toujours confirmées ----------
+  const VERBES = { allumer: "Allumer", couper: "Couper", demarrer: "Lancer le nettoyage", base: "Renvoyer à la base", redemarrer: "Redémarrer" };
+  let ordre = { cle: "", confirme: null };
+  function commandes(n) {
+    const l = n.service ? (n.service.commandes || []).flatMap((c) => c.commandes.map((x) => [c.id, x, c.nom, n.service.commandes.length > 1])) : (n.appareil?.commandes || [])
+      .filter((x) => !(x === "allumer" && n.appareil.allume === true) && !(x === "couper" && n.appareil.allume === false)).map((x) => [n.id, x, n.nom]);
+    const cle = JSON.stringify([n.id, l]); if (n.id === ordre.id && (ordre.confirme || cle === ordre.cle)) return;       // une confirmation ouverte reste en place
+    clearTimeout(ordre.confirme); ordre = { id: n.id, cle, confirme: null };
+    const lampe = n.appareil?.genre === "lampe", dire = (x) => (lampe && x === "couper" ? "Éteindre" : VERBES[x]);
+    $("d-commandes").replaceChildren(...l.map(([id, x, nom, plusieurs]) => bouton(dire(x) + (plusieurs ? " " + nom : ""), () => confirmer(n.id, id, x, nom, dire(x), lampe))));
+  }
+  const bouton = (t, f, classe = "") => { const b = document.createElement("button"); b.textContent = t; b.className = classe; b.onclick = f; return b; };
+  function dit(t, ...suite) { const p = document.createElement("p"); p.setAttribute("role", "status"); p.textContent = t; $("d-commandes").replaceChildren(p, ...suite); }
+  function revenir(id, apres = 0) { clearTimeout(ordre.confirme); ordre.confirme = setTimeout(() => { if (ordre.id !== id) return; ordre = { cle: "", confirme: null }; fiche(); }, apres); }
+  async function confirmer(ici, id, x, nom, verbe, lampe) {
+    const effet = x === "couper" && !lampe ? " Ce qui est branché dessus s'éteint." : x === "redemarrer" ? " Il sera coupé un court moment." : "";
+    const demander = async (...a) => { const r = await api(...a); if (r.status === 403) { garder(""); entree(true); } if (!r.ok) throw r.status; return r.json(); };
+    const rate = (e) => { if (ordre.id === ici) { dit("Pas fait : " + e + "."); revenir(ici, 6000); } };
+    ordre.confirme = 1; dit("Un instant…");
+    try {
+      const p = enExemple ? { ok: true } : await demander("preparer", b64(id), x); if (ordre.id !== ici) return;
+      if (!p.ok) return rate(p.erreur);
+      dit(`${verbe} « ${nom} » ?${effet}`, bouton("Oui, " + verbe.toLowerCase(), async () => {
+        clearTimeout(ordre.confirme); ordre.confirme = 1; dit("Envoi…");
+        try {
+          const r = enExemple ? { ok: true } : await demander("agir", p.confirmation); if (!r.ok) return rate(r.erreur);
+          if (ordre.id === ici) { dit("Commande faite. L'état affiché suit dans les 30 secondes."); revenir(ici, 6000); }
+        } catch { rate("pas de réponse, regarde si c'est fait avant de recommencer"); }
+      }, "oui"), bouton("Annuler", () => revenir(ici)));
+      revenir(ici, 28000);
+    } catch { rate("la carte ne répond pas"); }
   }
 
   // ---------- appareil jamais vu ----------
