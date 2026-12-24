@@ -276,6 +276,22 @@ class HistoireTest(unittest.TestCase):
         self.passe(3 * 86400, tel={})
         self.assertEqual(self.h.bd.execute("SELECT COUNT(*) FROM point").fetchone()[0], 0)
 
+    def test_debit_et_connexions_de_chaque_service(self):
+        c = carte()
+        mac = next(a for a in c["appareils"] if a.get("mac") and a["id"] != c["nas"]["id"])
+        def ct(nom, d, hote=False, de=None):
+            return {"nom": nom, "en_marche": m(True), "descendant_bps": m(d), "montant_bps": m(d), "reseau_hote": hote, "reseau_de": de}
+        c["nas"]["conteneurs"] = [ct("synchro", 800), ct("jeu", 80), ct("jeu-tailscale", 80, de="jeu"), ct("portail", None, True), ct("portail-updater", 8)]
+        c["nas"]["connexions"] = [{"service": s, "avec": a, "nombre": m(k)} for s, a, k in (
+            ("jeu", "internet", 3), ("jeu-tailscale", "internet", 1), ("portail", mac["id"], 2), (None, "livebox", 19), ("portail", None, 1), ("DSM", "tailscale", 1), ("synchro", "internet", None))]
+        n = maison.traduire(c, reglages())["nas"]
+        s = {x["nom"]: x for x in n["services"]}
+        self.assertEqual([(s[k]["down"], s[k]["hote"]) for k in ("Synchro", "Jeu", "Portail")], [(100, False), (10, False), (None, True)])   # ni compté deux fois, ni celui de l'annexe
+        ident = maison.identifiant("mac:" + mac["mac"].upper())
+        self.assertEqual([(x["service"], x["avec"], x["nombre"]) for x in n["connexions"]],
+                         [("s:Jeu", "internet", 4), ("s:Portail", ident, 2), (None, "livebox", 19), ("s:Portail", None, 1), (None, "tailscale", 1)])
+        self.assertEqual(maison.traduire(carte(), reglages())["nas"]["connexions"], [])
+
     def test_processeur_et_memoire_du_nas_et_de_chaque_service(self):
         c = carte()
         c["nas"]["memoire_pct"] = m(46)

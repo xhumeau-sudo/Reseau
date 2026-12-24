@@ -63,7 +63,8 @@ La carte ne commande rien elle-même : elle montre un bouton pour chaque command
 
 Toucher un lien ouvre sa fiche : débit, part utilisée de ce qu'il peut porter, qui l'utilise et les dernières 24 heures. Des liens
 posés sur le même tracé sont proposés ensemble. Le contenu (site, vidéo, fichier) n'est pas connu, et la fiche le dit. Débit de
-chaque service du NAS : `nas.conteneurs[].descendant_bps` et `.montant_bps`, s'ils existent.
+chaque service du NAS : `nas.conteneurs[].descendant_bps` et `.montant_bps`, s'ils existent (pas mesurable pour un service sur le
+réseau du NAS, `reseau_hote`). « Relié à » vient de `nas.connexions` : un nombre de connexions, jamais un volume.
 
 ## Processeur et mémoire
 

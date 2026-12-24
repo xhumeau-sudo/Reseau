@@ -34,7 +34,8 @@ const exemple = (() => {
         charge: { cpu: Math.round(va("cpu", 14)), mem: 46, utilise: 4.6 * 2 ** 30, total: 10 * 2 ** 30, mesure: t }, processus: [{ nom: "Indexation", cpu: va("ix", 3), mem: 210 * 2 ** 20 }, { nom: "Sauvegarde", cpu: va("sv", 1.2), mem: 90 * 2 ** 20 }],
         infos: [["Processeur", Math.round(v.cpu * 14) + " %"], ["Mémoire", "46 %"], ["Température", "36 °C"]],
         disques: [1, 2].map((i) => ({ id: "d" + i, nom: "Disque " + i, lecture: va("l" + i, 4e6), ecriture: va("e" + i, 1.5e6), infos: [["État", "bon"]] })),
-        services: SERVICES.map(([nom, icone, ok = true], i) => ({ nom, icone, ok, port: 8000 + i, conteneurs: [], histoire: "s:" + nom, down: ok ? va("x" + nom, 9e4 / (i + 1)) : null, up: ok ? va("y" + nom, 4e5 / (i + 1)) : null, cpu: ok ? va("c" + nom, 5 / (i + 1)) : null, mem: ok ? (900 / (1 + (i * 3) % 7)) * 2 ** 20 : null })) },
+        services: SERVICES.map(([nom, icone, ok = true], i) => ({ nom, icone, ok, port: 8000 + i, conteneurs: [], histoire: "s:" + nom, down: ok ? va("x" + nom, 9e4 / (i + 1)) : null, up: ok ? va("y" + nom, 4e5 / (i + 1)) : null, cpu: ok ? va("c" + nom, 5 / (i + 1)) : null, mem: ok ? (900 / (1 + (i * 3) % 7)) * 2 ** 20 : null })),
+        connexions: [["Jellyfin", "Télévision", 2], ["Jellyfin", "internet", 1], ["Maison", "Téléphone 1", 3], ["Maison", "Tablette", 1], ["Vidéos", "internet", 4]].map(([s, a, k]) => ({ service: "s:" + s, avec: a, nombre: k })) },
       appareils };
   };
   f.places = {};

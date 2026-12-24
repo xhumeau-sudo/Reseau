@@ -205,7 +205,10 @@ def _stables(c: dict) -> dict:
             pris.add("mac:" + mac)
     def neuf(i):
         return nouveaux.get(i, i)
-    return {**c, "nas": {**c["nas"], "id": neuf(c["nas"]["id"])},
+    nas = {**c["nas"], "id": neuf(c["nas"]["id"])}
+    if nas.get("connexions"):
+        nas["connexions"] = [{**x, "avec": neuf(x.get("avec"))} for x in nas["connexions"]]
+    return {**c, "nas": nas,
             "appareils": [{**a, "id": neuf(a["id"]), "id_source": a["id"], "parent": neuf(a["parent"]) if a.get("parent") else a.get("parent")} for a in c["appareils"]]}
 
 
@@ -266,8 +269,10 @@ def _cartes(n: dict) -> list[dict]:
 
 
 def _charge(x: dict) -> dict:
-    """Processeur (part du NAS entier, en %) et mémoire (octets) ; inconnus tant qu'allinone ne les donne pas."""
-    return {"cpu": _v(x.get("processeur_pct")), "mem": _v(x.get("memoire_octets")), "down": _octets(x.get("descendant_bps")), "up": _octets(x.get("montant_bps"))}
+    """Processeur (part du NAS entier, en %), mémoire (octets) et débit ; inconnus tant qu'allinone ne les donne pas.
+    Un conteneur qui emprunte le réseau d'un autre en répète le débit : il n'est pas compté une deuxième fois."""
+    d = {} if x.get("reseau_de") else x
+    return {"cpu": _v(x.get("processeur_pct")), "mem": _v(x.get("memoire_octets")), "down": _octets(d.get("descendant_bps")), "up": _octets(d.get("montant_bps"))}
 
 
 def _charges(liste: list[dict]) -> dict:
@@ -293,9 +298,23 @@ def _installes(n: dict) -> list[dict]:
             chef.setdefault("commandes", []).append({"id": "c:" + nom, "nom": nom, "commandes": _permises(c, "conteneur")})
         if marche:
             chef.setdefault("charges", []).append(_charge(c))
+            chef["hote"] = chef.get("hote", False) or c.get("reseau_hote") is True
         chef["conteneurs"].append([nom, "état inconnu" if marche is None else "en marche" if marche else "arrêté"])
         chefs.setdefault(nom, chef)
     return out[:len(n["services"])] + sorted(out[len(n["services"]):], key=lambda s: s["nom"])
+
+
+def _connexions(n: dict, services: list[dict]) -> list[dict]:
+    """Qui est relié à quoi : service du NAS (son « histoire », ou None si le programme n'a pas de nom) et appareil, « internet »… Un nombre, pas un débit."""
+    par = {nom: s["histoire"] for s in services for nom, _ in s["conteneurs"]}
+    par.update({s["histoire"][2:]: s["histoire"] for s in services})
+    somme: dict = {}
+    for x in n.get("connexions") or []:
+        nombre, avec = _v(x.get("nombre")), x.get("avec")
+        if nombre:
+            cle = (par.get(x.get("service")), avec if avec in (None, "internet", "livebox", "tailscale") else identifiant(avec))
+            somme[cle] = somme.get(cle, 0) + nombre
+    return [{"service": s, "avec": a, "nombre": k} for (s, a), k in somme.items()]
 
 
 def _nas(n: dict, moi: dict | None, reglages) -> dict | None:
@@ -321,6 +340,8 @@ def _nas(n: dict, moi: dict | None, reglages) -> dict | None:
         perso = reglages.services.get(s["nom"], {})
         if not perso.get("masquer"):
             charges = _charges(s.pop("charges", []))
+            if s.get("hote"):                 # sur le réseau du NAS : le débit d'un conteneur annexe ne dirait pas le sien
+                charges.update(down=None, up=None)
             services.append({**s, **charges, "histoire": "s:" + s["nom"], "nom": perso.get("nom") or s["nom"], "icone": perso.get("icone") or ICONES_SERVICES.get(s["nom"].lower(), "serveur")})
     disques = [{"id": d["id"], "nom": d["nom"], "lecture": _v(d["lecture_octets_s"]), "ecriture": _v(d["ecriture_octets_s"]),
                 "infos": ([["Modèle", d["modele"]]] if d.get("modele") else []) + [["État", {"normal": "bon"}.get(v, v)] for v in [_v(d["etat"])] if v]
@@ -331,7 +352,7 @@ def _nas(n: dict, moi: dict | None, reglages) -> dict | None:
             "charge": {"cpu": _v(n["processeur_pct"]), "mem": _v(n["memoire_pct"]), "utilise": _v(n.get("memoire_utilisee_octets")),
                        "total": _v(n.get("memoire_totale_octets")), "mesure": _ts((n["processeur_pct"] or {}).get("a"))},
             "processus": [{"nom": str(p["nom"])[:60], "cpu": _v(p.get("processeur_pct")), "mem": _v(p.get("memoire_octets"))} for p in n.get("processus") or [] if p.get("nom")][:20],
-            **_somme(_cartes(n)), "infos": infos, "disques": disques, "services": services}
+            **_somme(_cartes(n)), "infos": infos, "disques": disques, "services": services, "connexions": _connexions(n, services)}
 
 
 def traduire(c: dict, reglages) -> dict:

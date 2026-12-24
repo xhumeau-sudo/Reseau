@@ -426,6 +426,7 @@
     if (n.service) {
       const s = n.service, c = s.conteneurs || [];
       return [["État", s.ok == null ? "inconnu" : s.ok ? "en marche" : s.port ? "ne répond pas" : "arrêté"], ...(s.port ? [["Port", String(s.port)]] : []),
+        ...(s.down != null || s.up != null ? [["Reçu et envoyé", sens(s)]] : s.hote ? [["Débit", "non mesurable séparément"]] : []),
         ...(s.cpu != null ? [["Processeur", pct(s.cpu)]] : []), ...(s.mem != null ? [["Mémoire", memoire(s.mem)]] : []),
         ...c.map(([nom, e]) => ["Conteneur " + nom, e])];
     }
@@ -458,11 +459,18 @@
     if (id === "wifi") return liens.filter((x) => x.de.id === "wifi" && x.a.appareil?.actif).map((x) => x.a.appareil);
     return l.a.appareil ? sous(id) : [];
   }
+  // Qui est relié à qui : pour un service, les appareils et Internet ; pour un appareil, les services du NAS dont il se sert
+  function relies(n) {
+    const c = etat.nas?.connexions || [], cible = n.lien ? n.lien.a : n, noms = { internet: "Internet", livebox: "Livebox", tailscale: "Tailscale" };
+    const o = cible.service ? c.filter((x) => x.service === cible.service.histoire).map((x) => ({ id: x.avec, nom: noms[x.avec] || etat.appareils.find((a) => a.id === x.avec)?.nom || "Autre appareil de la maison", nombre: x.nombre }))
+      : cible.appareil ? c.filter((x) => x.avec === cible.id && x.service).map((x) => { const s = etat.nas.services.find((y) => y.histoire === x.service); return s && { id: "s:" + s.nom, nom: s.nom, nombre: x.nombre }; }).filter(Boolean) : [];
+    return o.sort((a, b) => b.nombre - a.nombre || a.nom.localeCompare(b.nom));
+  }
   let vuPasse = "", autres = [], tousFlux = false, appuye = false;
   function passage(n) {
-    const d = $("d-passe"); d.hidden = !n.lien; if (!n.lien) { vuPasse = ""; return; }
-    const l = n.lien, id = l.a.id, total = (x) => (x.down || 0) + (x.up || 0), tout = derriere(l), qui = tout.filter((x) => x.down != null || x.up != null).sort((a, b) => total(b) - total(a));
-    const voisins = autres.filter((c) => c !== n.id).map((c) => element(c)).filter(Boolean), neuf = JSON.stringify([n.id, qui.map((x) => [x.id, x.nom, x.down, x.up]), voisins.map((v) => v.id), tousFlux, tout.length]);
+    const d = $("d-passe"), rel = relies(n); d.hidden = !n.lien && !rel.length; if (d.hidden) { vuPasse = ""; return; }
+    const l = n.lien || { genre: "" }, id = n.lien ? l.a.id : "", total = (x) => (x.down || 0) + (x.up || 0), tout = n.lien ? derriere(l) : [], muets = id === "nas" ? etat.nas.services.filter((s) => s.hote && s.ok !== false).length : 0, qui = tout.filter((x) => x.down != null || x.up != null).sort((a, b) => total(b) - total(a));
+    const voisins = (n.lien ? autres : []).filter((c) => c !== n.id).map((c) => element(c)).filter(Boolean), neuf = JSON.stringify([n.id, qui.map((x) => [x.id, x.nom, x.down, x.up]), voisins.map((v) => v.id), tousFlux, tout.length, muets, rel]);
     if (neuf === vuPasse || (appuye && vuPasse)) return; vuPasse = neuf;
     const foyer = d.contains(document.activeElement) && document.activeElement.dataset.f, o = [], note = (t) => { const p = document.createElement("p"); p.className = "note"; p.textContent = t; o.push(p); }, titre = (t) => { const h = document.createElement("h3"); h.textContent = t; o.push(h); };
     if (tout.length) {
@@ -473,8 +481,13 @@
       }
       if (qui.length > 5) { const b = bouton(tousFlux ? "Voir moins" : `Tout voir (${qui.length})`, () => { tousFlux = !tousFlux; vuPasse = ""; fiche(); }, "plus"); b.dataset.f = "tous"; o.push(b); }
     }
-    if (l.genre === "service") note(l.a.service.down == null && l.a.service.up == null ? "All-in-One ne donne pas encore le débit de ce service." : "Débit de ce service, vers Internet et la maison ensemble.");
-    else if (l.genre !== "disque") note("La box compte les données, elle ne dit pas ce qu'elles contiennent : ni site, ni vidéo, ni fichier.");
+    if (muets) note(`${muets} service${muets > 1 ? "s partagent" : " partage"} le réseau du NAS : débit non mesurable séparément.`);
+    if (rel.length) {
+      titre(n.service || l.a?.service ? "Relié à" : "Relié sur le NAS à");
+      for (const x of rel.slice(0, 8)) { const b = bouton("", () => element(x.id) && montrer(x.id), "rang"); b.dataset.f = "r:" + x.id; b.replaceChildren(ligne(x.nom, x.nombre + (x.nombre > 1 ? " connexions" : " connexion"))); o.push(b); }
+    }
+    if (l.genre === "service") note(l.a.service.hote ? "Ce service partage le réseau du NAS : son débit n'est pas mesurable séparément." : l.a.service.down == null && l.a.service.up == null ? "All-in-One ne donne pas encore le débit de ce service." : "Débit de ce service, vers Internet et la maison ensemble.");
+    else if (n.lien && l.genre !== "disque") note("La box compte les données, elle ne dit pas ce qu'elles contiennent : ni site, ni vidéo, ni fichier.");
     if (voisins.length) { titre("Au même endroit"); for (const v of voisins) { const b = bouton(v.nom, () => choisir(v.id), "plus"); b.dataset.f = v.id; o.push(b); } }
     d.replaceChildren(...o); if (foyer) d.querySelector(`[data-f="${CSS.escape(foyer)}"]`)?.focus({ preventScroll: true });
   }
